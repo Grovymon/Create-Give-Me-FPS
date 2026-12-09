@@ -13,8 +13,8 @@ import dev.creategmf.integration.ModCompatibilityDetector;
  * changes its package. A failed lookup simply leaves every visual visible.</p>
  */
 public final class EntityCullingBridge {
-    private static boolean resolved;
-    private static boolean available;
+    private static volatile boolean resolved;
+    private static volatile boolean available;
     private static Class<?> cullableType;
     private static Method isCulled;
     private static Method isForcedVisible;
@@ -38,10 +38,12 @@ public final class EntityCullingBridge {
         }
     }
 
-    private static void resolve() {
+    private static synchronized void resolve() {
         if (resolved) return;
-        resolved = true;
-        if (!ModCompatibilityDetector.hasEntityCulling()) return;
+        if (!ModCompatibilityDetector.hasEntityCulling()) {
+            resolved = true;
+            return;
+        }
         try {
             ClassLoader loader = EntityCullingBridge.class.getClassLoader();
             cullableType = Class.forName("dev.tr7zw.entityculling.versionless.access.Cullable", false, loader);
@@ -50,6 +52,8 @@ public final class EntityCullingBridge {
             available = true;
         } catch (ReflectiveOperationException | LinkageError error) {
             disable(error);
+        } finally {
+            resolved = true;
         }
     }
 

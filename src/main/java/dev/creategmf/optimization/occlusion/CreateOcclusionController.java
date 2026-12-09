@@ -1,7 +1,9 @@
 package dev.creategmf.optimization.occlusion;
 
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Set;
 
 import dev.creategmf.config.GmfConfig;
 import dev.creategmf.integration.ModCompatibilityDetector;
@@ -25,7 +27,10 @@ import net.minecraft.world.level.block.entity.BlockEntity;
  * raycasts, changes a kinetic network, or changes a block entity tick.</p>
  */
 public final class CreateOcclusionController {
+    private static final Object PENDING_LOCK = new Object();
     private static final Map<BlockEntity, Boolean> TRACKED_CULLED = new IdentityHashMap<>();
+    private static Map<BlockEntity, Boolean> pendingTransitions = new IdentityHashMap<>();
+    private static Set<BlockEntity> pendingRemovals = Collections.newSetFromMap(new IdentityHashMap<>());
     private static ClientLevel activeLevel;
     private static int visible;
     private static int occluded;
@@ -47,7 +52,8 @@ public final class CreateOcclusionController {
     }
 
     public static boolean shouldRejectVisualCreation(BlockEntity blockEntity) {
-        if (!isActive() || !isCreateBlockEntity(blockEntity) || !EntityCullingBridge.isCulled(blockEntity)) {
+        if (!isActive() || !isCreateBlockEntity(blockEntity) || blockEntity.isRemoved()
+                || !EntityCullingBridge.isCulled(blockEntity)) {
             return false;
         }
         track(blockEntity, true);
@@ -65,34 +71,37 @@ public final class CreateOcclusionController {
      * visibility test; it never renders a second copy of the mechanism.</p>
      */
     public static boolean shouldExposeToEntityCulling(BlockEntity blockEntity) {
-        return isActive() && isCreateBlockEntity(blockEntity);
+        return isActive() && isCreateBlockEntity(blockEntity) && !blockEntity.isRemoved();
     }
 
-    /** Called only by Entity Culling's own state transition hook. */
+    /**
+     * Called by Entity Culling's state transition hook (from its background
+     * {@code CullTask} thread) or on the client thread during a config refresh.
+     */
     public static void onCullChanged(BlockEntity blockEntity, boolean nowCulled) {
-        if (!isActive() || !isCreateBlockEntity(blockEntity)) return;
-        Boolean previous = TRACKED_CULLED.get(blockEntity);
-        boolean changed = track(blockEntity, nowCulled);
-        if (!changed) return;
-        // The first visible observation only establishes state. Queueing an add
-        // for every currently loaded mechanism would duplicate Flywheel work.
-        if (previous == null && !nowCulled) return;
-        VisualManager<BlockEntity> visuals = visualManager(blockEntity.getLevel());
-        if (visuals == null) return;
-        if (nowCulled) {
-            visuals.queueRemove(blockEntity);
-            visualRemovals++;
-        } else {
-            visuals.queueAdd(blockEntity);
-            visualRestores++;
+        if (!isActive() || !isCreateBlockEntity(blockEntity) || blockEntity.isRemoved()) return;
+        if (isOnClientThread()) {
+            synchronized (PENDING_LOCK) {
+                pendingTransitions.remove(blockEntity);
+            }
+            applyCullChanged(blockEntity, nowCulled);
+            return;
+        }
+        synchronized (PENDING_LOCK) {
+            pendingTransitions.put(blockEntity, nowCulled);
         }
     }
 
     public static void forget(BlockEntity blockEntity) {
-        Boolean previous = TRACKED_CULLED.remove(blockEntity);
-        if (previous == null) return;
-        if (previous) occluded = Math.max(0, occluded - 1);
-        else visible = Math.max(0, visible - 1);
+        if (blockEntity == null) return;
+        synchronized (PENDING_LOCK) {
+            pendingTransitions.remove(blockEntity);
+            if (!isOnClientThread()) {
+                pendingRemovals.add(blockEntity);
+                return;
+            }
+        }
+        forgetTracked(blockEntity);
     }
 
     /** Restores any hidden visuals before backend replacement or disabling. */
@@ -104,19 +113,20 @@ public final class CreateOcclusionController {
         if (!isActive()) {
             restoreTrackedVisuals();
         } else {
+            syncActiveLevel();
+            clearPending();
             refreshLoadedCreateBlockEntities();
         }
     }
 
+    public static void onRenderFrame() {
+        syncActiveLevel();
+        drainPendingTransitions();
+    }
+
     public static void onClientTick() {
-        ClientLevel current = Minecraft.getInstance().level;
-        if (current == activeLevel) return;
-        // A previous level's manager may already be gone at this point. Do not
-        // issue queue calls into it; merely discard references on world change.
-        TRACKED_CULLED.clear();
-        visible = 0;
-        occluded = 0;
-        activeLevel = current;
+        syncActiveLevel();
+        drainPendingTransitions();
     }
 
     public static Snapshot snapshot() {
@@ -124,6 +134,88 @@ public final class CreateOcclusionController {
                 : EntityCullingBridge.isAvailable() ? "entityculling" : "none";
         return new Snapshot(isActive(), EntityCullingBridge.isAvailable(), ModCompatibilityDetector.hasNowheel(), provider,
                 TRACKED_CULLED.size(), visible, occluded, visualRemovals, visualRestores, stateChanges, creationSkips);
+    }
+
+    private static void syncActiveLevel() {
+        ClientLevel current = currentClientLevel();
+        if (current == activeLevel) return;
+        // A previous level's manager may already be gone at this point. Do not
+        // issue queue calls into it; merely discard references on world change.
+        clearPending();
+        TRACKED_CULLED.clear();
+        visible = 0;
+        occluded = 0;
+        activeLevel = current;
+    }
+
+    private static void drainPendingTransitions() {
+        Set<BlockEntity> removals = null;
+        Map<BlockEntity, Boolean> transitions = null;
+        synchronized (PENDING_LOCK) {
+            if (pendingRemovals.isEmpty() && pendingTransitions.isEmpty()) return;
+            if (!pendingRemovals.isEmpty()) {
+                removals = pendingRemovals;
+                pendingRemovals = Collections.newSetFromMap(new IdentityHashMap<>());
+            }
+            if (!pendingTransitions.isEmpty()) {
+                transitions = pendingTransitions;
+                pendingTransitions = new IdentityHashMap<>();
+            }
+        }
+        if (removals != null) {
+            for (BlockEntity blockEntity : removals) {
+                forgetTracked(blockEntity);
+            }
+        }
+        if (transitions == null || !isActive() || activeLevel == null) return;
+        for (Map.Entry<BlockEntity, Boolean> entry : transitions.entrySet()) {
+            applyCullChanged(entry.getKey(), entry.getValue());
+        }
+    }
+
+    private static void applyCullChanged(BlockEntity blockEntity, boolean nowCulled) {
+        if (!isActive() || blockEntity == null || blockEntity.isRemoved()) return;
+        ClientLevel current = currentClientLevel();
+        if (current == null || blockEntity.getLevel() != current) return;
+        Boolean previous = TRACKED_CULLED.get(blockEntity);
+        boolean changed = track(blockEntity, nowCulled);
+        if (!changed) return;
+        // The first visible observation only establishes state. Queueing an add
+        // for every currently loaded mechanism would duplicate Flywheel work.
+        if (previous == null && !nowCulled) return;
+        VisualManager<BlockEntity> visuals = visualManager(current);
+        if (visuals == null) return;
+        if (nowCulled) {
+            visuals.queueRemove(blockEntity);
+            visualRemovals++;
+        } else {
+            visuals.queueAdd(blockEntity);
+            visualRestores++;
+        }
+    }
+
+    private static void forgetTracked(BlockEntity blockEntity) {
+        Boolean previous = TRACKED_CULLED.remove(blockEntity);
+        if (previous == null) return;
+        if (previous) occluded = Math.max(0, occluded - 1);
+        else visible = Math.max(0, visible - 1);
+    }
+
+    private static void clearPending() {
+        synchronized (PENDING_LOCK) {
+            pendingTransitions.clear();
+            pendingRemovals.clear();
+        }
+    }
+
+    private static boolean isOnClientThread() {
+        Minecraft minecraft = Minecraft.getInstance();
+        return minecraft != null && minecraft.isSameThread();
+    }
+
+    private static ClientLevel currentClientLevel() {
+        Minecraft minecraft = Minecraft.getInstance();
+        return minecraft == null ? null : minecraft.level;
     }
 
     private static boolean track(BlockEntity blockEntity, boolean nowCulled) {
@@ -146,11 +238,14 @@ public final class CreateOcclusionController {
     }
 
     private static void restoreTrackedVisuals() {
+        clearPending();
         for (Map.Entry<BlockEntity, Boolean> entry : TRACKED_CULLED.entrySet()) {
             if (!entry.getValue()) continue;
-            VisualManager<BlockEntity> visuals = visualManager(entry.getKey().getLevel());
+            BlockEntity blockEntity = entry.getKey();
+            if (blockEntity.isRemoved()) continue;
+            VisualManager<BlockEntity> visuals = visualManager(blockEntity.getLevel());
             if (visuals != null) {
-                visuals.queueAdd(entry.getKey());
+                visuals.queueAdd(blockEntity);
                 visualRestores++;
             }
         }
