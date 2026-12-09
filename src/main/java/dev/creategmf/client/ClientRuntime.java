@@ -24,6 +24,7 @@ public final class ClientRuntime {
 
     public static void onRenderFrame(RenderFrameEvent.Pre event) {
         DistantAnimationController.nextFrame();
+        CreateOcclusionController.onRenderFrame();
         long frameNanos = FrameTimeCollector.INSTANCE.recordFrame(System.nanoTime());
         PcBenchmarkSession.INSTANCE.onFrame(frameNanos);
         DiagnosticSession.INSTANCE.onFrame(frameNanos);

@@ -36,6 +36,8 @@ public abstract class BlockEntityCullableTrackingMixin {
 
     @Inject(method = "setRemoved", at = @At("TAIL"), require = 0)
     private void createGmf$forgetRemovedBlockEntity(CallbackInfo ci) {
-        CreateOcclusionController.forget((BlockEntity) (Object) this);
+        BlockEntity blockEntity = (BlockEntity) (Object) this;
+        if (blockEntity.getLevel() != null && !blockEntity.getLevel().isClientSide()) return;
+        CreateOcclusionController.forget(blockEntity);
     }
 }
