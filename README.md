@@ -168,14 +168,6 @@ pack still need mutually compatible versions.
 - If another optimisation mod implements the same Create/Flywheel feature,
   avoid enabling duplicate controls at the same time.
 
-## Build from source
-
-```powershell
-.\gradlew.bat clean test build
-```
-
-The development JAR is created in `build/libs/`.
-
 ## Credits and licence
 
 The optional Accelerated Rendering feature is adapted from
