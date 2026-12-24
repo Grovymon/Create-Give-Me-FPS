@@ -22,6 +22,18 @@
 
 ---
 
+## Alpha Industries: FPS comparison
+
+**Without GMF: 122 FPS · GMF 0.1.5 (Potato): 162 FPS**
+
+![Without GMF: 122 FPS · GMF 0.1.5 (Potato): 162 FPS](docs/alpha-industries/comparison.gif)
+
+[Without GMF](docs/alpha-industries/before.png) · [GMF 0.1.5](docs/alpha-industries/after.png)
+
+Minecraft 1.21.1 · NeoForge · Create All The Creativity · 854 × 480 · 12 chunks · VSync off
+
+Two copies of the same save, one fixed viewpoint. Each result is a single 20-second average after 30 seconds of warm-up. Potato reduces animations and effects. Results vary with the scene, settings and hardware.
+
 ## Contents
 
 1. [About](#1-about)

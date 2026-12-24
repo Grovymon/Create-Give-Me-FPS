@@ -22,6 +22,18 @@
 
 ---
 
+## Alpha Industries: сравнение FPS
+
+**Без GMF: 122 FPS · GMF 0.1.5 («Картошка»): 162 FPS**
+
+![Без GMF: 122 FPS · GMF 0.1.5 («Картошка»): 162 FPS](docs/alpha-industries/comparison.gif)
+
+[Без GMF](docs/alpha-industries/before.png) · [GMF 0.1.5](docs/alpha-industries/after.png)
+
+Minecraft 1.21.1 · NeoForge · Create All The Creativity · 854 × 480 · 12 чанков · VSync выключен
+
+Две копии одного сохранения, один ракурс. После 30 секунд прогрева измеряли средний FPS за 20 секунд, по одному запуску на вариант. Профиль «Картошка» ограничивает анимации и эффекты. Результат зависит от сцены, настроек и компьютера.
+
 ## Оглавление
 
 1. [О моде](#1-о-моде)
