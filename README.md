@@ -79,7 +79,7 @@ Create Aeronautics and Sable integration was introduced in 0.1.4 for 1.21.1 NeoF
 ## 4. Installation
 
 1. Choose the JAR for your Minecraft version and loader from [Releases](https://github.com/Grovymon/Create-Give-Me-FPS/releases) or [CurseForge](https://www.curseforge.com/minecraft/mc-mods/give-me-fps).
-2. Install Create and the dependencies required by your selected version.
+2. Install Create and its dependencies. **GMF requires Entity Culling on the client.**
 3. Put the JAR in the instance's `mods` folder. Remove previous GMF versions from that folder.
 4. Launch Minecraft and open **Create: Give Me FPS** in the Mods menu.
 

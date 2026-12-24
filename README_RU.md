@@ -79,7 +79,7 @@ GMF предназначен для миров с большим количес�
 ## 4. Установка
 
 1. Выберите JAR под свою версию Minecraft и загрузчик на странице [Releases](https://github.com/Grovymon/Create-Give-Me-FPS/releases) или [CurseForge](https://www.curseforge.com/minecraft/mc-mods/give-me-fps).
-2. Установите Create и необходимые зависимости для выбранной версии.
+2. Установите Create и его зависимости. **Для работы мода нужен Entity Culling на клиенте.**
 3. Поместите JAR в папку `mods`. Удалите предыдущую версию GMF из этой папки.
 4. Запустите Minecraft и откройте настройки **Create: Give Me FPS** через меню модов.
 
