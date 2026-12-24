@@ -4,7 +4,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $matrix = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'minecraft-versions.json') -Raw | ConvertFrom-Json
 $cacheDir = Join-Path $PSScriptRoot '.downloads'
 [System.IO.Directory]::CreateDirectory($cacheDir) | Out-Null
-$headers = @{'User-Agent' = 'Grovymon-Create-GMF-port-audit/0.1.3.3'}
+$headers = @{'User-Agent' = 'Grovymon-Create-GMF-port-audit/0.1.4'}
 $result = @()
 foreach ($target in $matrix.targets) {
     if ($Targets.Count -gt 0 -and $target.id -notin $Targets) { continue }

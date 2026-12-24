@@ -6,6 +6,20 @@ import org.junit.jupiter.api.Test;
 
 class MechanismAnimationGroupTest {
     @Test
+    void aeronauticsBlockVisualsAndTheirKineticOwnersShareOneToggle() {
+        String root = "dev.eriksonn.aeronautics.content.blocks.";
+        for (String type : new String[] {"AndesitePropellerVisual", "AndesitePropellerBlockEntity",
+                "WoodenPropellerRenderer", "SmartPropellerRenderer", "PropellerBearingVisual"}) {
+            assertEquals(MechanismAnimationGroup.AERONAUTICS,
+                    MechanismAnimationGroup.fromClassName(root + "propeller." + type));
+        }
+        assertEquals(MechanismAnimationGroup.OTHER, MechanismAnimationGroup.fromClassName(
+                "dev.eriksonn.aeronautics.content.entities.SomeEntityRenderer"));
+        assertEquals(MechanismAnimationGroup.OTHER, MechanismAnimationGroup.fromClassName(
+                "dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingVisual"));
+    }
+
+    @Test
     void classifiesCreateMechanismPackages() {
         assertEquals(MechanismAnimationGroup.BELTS, group("kinetics.belt.BeltVisual"));
         assertEquals(MechanismAnimationGroup.STEAM_ENGINES, group("kinetics.steamEngine.SteamEngineVisual"));

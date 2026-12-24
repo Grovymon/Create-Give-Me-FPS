@@ -19,6 +19,8 @@ public final class CreateGmfClient {
         modEventBus.addListener(PerformanceOverlay::register);
         NeoForge.EVENT_BUS.addListener(ClientRuntime::onClientTick);
         NeoForge.EVENT_BUS.addListener(ClientRuntime::onRenderFrame);
+        NeoForge.EVENT_BUS.addListener(ClientRuntime::onWorldUnload);
+        NeoForge.EVENT_BUS.addListener(ClientRuntime::onWorldLoad);
 
         Supplier<IConfigScreenFactory> screenFactory = () ->
                 (minecraft, parent) -> new GmfSettingsScreen(parent);

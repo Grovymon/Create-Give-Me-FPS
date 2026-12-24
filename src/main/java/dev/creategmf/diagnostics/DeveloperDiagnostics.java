@@ -137,6 +137,18 @@ public final class DeveloperDiagnostics {
         requestManual("USER_MARKER");
     }
 
+    public void onWorldUnload() {
+        var capture = pendingCapture;
+        pendingCapture = null;
+        if (capture != null && sessionDirectory != null) queueEvent(capture);
+        latestScene = SceneCensus.EMPTY;
+        nextSample = 0;
+        sampleCount = 0;
+        ticks = 0;
+        rollingBaselineNanos = 0;
+        lastAutoEventNanos = 0;
+    }
+
     public void requestManualCapture() {
         if (!enabled()) {
             lastActionKey = "gui.create_gmf.developer.status.disabled";
@@ -359,8 +371,12 @@ public final class DeveloperDiagnostics {
                 String.join(", ", ModCompatibilityDetector.overlappingOptimizers()), particles.steamSmoke(),
                 particles.sparks(), particles.itemBreak(), particles.fluidSplash(), particles.directFluidEffectsSuppressed(),
                 occlusion.active(), occlusion.entityCullingAvailable(), occlusion.nowheelDetected(), occlusion.provider(),
-                occlusion.tracked(), occlusion.visible(), occlusion.occluded(), occlusion.visualRemovals(),
-                occlusion.visualRestores(), occlusion.stateChanges(), occlusion.creationSkips());
+                occlusion.tracked(), occlusion.visualRemovals(),
+                occlusion.visualRestores(), occlusion.stateChanges(), occlusion.creationSkips(), occlusion.pending(),
+                dev.creategmf.optimization.animations.RotationAnimationRegistry.size(),
+                dev.creategmf.optimization.animations.ScrollAnimationRegistry.size(),
+                GmfRuntimeStatus.report(), dev.creategmf.integration.SableAnimationPositions.status(),
+                net.neoforged.fml.ModList.get().isLoaded("aeronautics"));
     }
 
     private void writeSessionFiles(Path session, String sessionLog, String sessionJson, String mods) {
@@ -469,12 +485,15 @@ public final class DeveloperDiagnostics {
                 .append(", nowheel_detected=").append(state.nowheelDetected())
                 .append(", provider=").append(state.occlusionProvider())
                 .append(", tracked=").append(state.occlusionTracked())
-                .append(", visible=").append(state.occlusionVisible())
-                .append(", occluded=").append(state.occlusionOccluded())
+                .append(", pending=").append(state.occlusionPending())
                 .append(", removed=").append(state.occlusionVisualRemovals())
                 .append(", restored=").append(state.occlusionVisualRestores())
                 .append(", state_changes=").append(state.occlusionStateChanges())
                 .append(", creation_skips=").append(state.occlusionCreationSkips()).append('\n');
+        result.append("Animation registries: rotation=").append(state.rotationEntries())
+                .append(", scrolling=").append(state.scrollEntries()).append('\n');
+        result.append("Integrations: Sable=").append(state.sable()).append(", Aeronautics present=")
+                .append(state.aeronautics()).append('\n').append(state.hookReport()).append('\n');
         return result.toString();
     }
 
@@ -500,13 +519,16 @@ public final class DeveloperDiagnostics {
                 .append(", \"nowheelDetected\": ").append(state.nowheelDetected())
                 .append(", \"provider\": \"").append(json(state.occlusionProvider()))
                 .append("\", \"tracked\": ").append(state.occlusionTracked())
-                .append(", \"visible\": ").append(state.occlusionVisible())
-                .append(", \"occluded\": ").append(state.occlusionOccluded())
+                .append(", \"pending\": ").append(state.occlusionPending())
                 .append(", \"removed\": ").append(state.occlusionVisualRemovals())
                 .append(", \"restored\": ").append(state.occlusionVisualRestores())
                 .append(", \"stateChanges\": ").append(state.occlusionStateChanges())
                 .append(", \"creationSkips\": ").append(state.occlusionCreationSkips())
-                .append("}},\n");
+                .append("}, \"rotationEntries\": ").append(state.rotationEntries())
+                .append(", \"scrollEntries\": ").append(state.scrollEntries())
+                .append(", \"sable\": \"").append(json(state.sable())).append("\"")
+                .append(", \"aeronauticsPresent\": ").append(state.aeronautics())
+                .append(", \"hookReport\": \"").append(json(state.hookReport())).append("\"},\n");
         result.append("  \"nearbyScan\": ").append(sceneJson(capture.sceneAtTrigger())).append(",\n");
         result.append("  \"samples\": [\n");
         for (int i = 0; i < samples.size(); i++) {
@@ -627,8 +649,9 @@ public final class DeveloperDiagnostics {
             String flywheelBackend, boolean acceleratedRenderer, boolean shaderActive, String overlappingOptimizers,
             long steamSmoke, long sparks, long itemBreak, long fluidSplash, long directFluidEffectsSuppressed,
             boolean occlusionActive, boolean entityCullingAvailable, boolean nowheelDetected, String occlusionProvider,
-            int occlusionTracked, int occlusionVisible, int occlusionOccluded, long occlusionVisualRemovals,
-            long occlusionVisualRestores, long occlusionStateChanges, long occlusionCreationSkips) {
+            int occlusionTracked, long occlusionVisualRemovals, long occlusionVisualRestores,
+            long occlusionStateChanges, long occlusionCreationSkips, int occlusionPending,
+            int rotationEntries, int scrollEntries, String hookReport, String sable, boolean aeronautics) {
     }
 
     private record Sample(long timeNanos, long frameNanos, long baselineNanos, long particleRequests,

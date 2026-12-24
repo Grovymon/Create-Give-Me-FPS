@@ -18,6 +18,16 @@ public final class RotationAnimationRegistry {
     private static final ThreadLocal<java.util.Deque<BlockEntity>> CONSTRUCTION_OWNER = ThreadLocal.withInitial(java.util.ArrayDeque::new);
     private static final Map<KineticData, Entry> ENTRIES = new WeakHashMap<>();
     private static long bucket = Long.MIN_VALUE;
+
+    public static int size() {
+        synchronized (ENTRIES) { return ENTRIES.size(); }
+    }
+
+    public static void clear() {
+        synchronized (ENTRIES) { ENTRIES.clear(); }
+        CONSTRUCTION_OWNER.remove();
+        bucket = Long.MIN_VALUE;
+    }
     private RotationAnimationRegistry() {}
     public static void beginConstruction(BlockEntity owner) { CONSTRUCTION_OWNER.get().push(owner); }
     public static void endConstruction() {

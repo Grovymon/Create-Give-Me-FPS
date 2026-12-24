@@ -1,18 +1,18 @@
 package dev.creategmf.optimization.animations;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 
 import com.simibubi.create.content.processing.burner.ScrollInstance;
 
 import dev.creategmf.config.MechanismAnimationGroup;
+import dev.creategmf.client.ClientRuntime;
 import dev.creategmf.optimization.animations.DistantAnimationController.AnimationPolicy;
 
 import net.createmod.catnip.animation.AnimationTickHolder;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 
 /** Freezes or samples shader-time scrolling used by belts and conveyors. */
@@ -23,53 +23,68 @@ public final class ScrollAnimationRegistry {
     private ScrollAnimationRegistry() {
     }
 
-    public static void prepare(ScrollInstance instance, BlockPos position, MechanismAnimationGroup group) {
+    public static void prepare(ScrollInstance instance, ClientLevel level, BlockPos position, MechanismAnimationGroup group) {
         synchronized (ENTRIES) {
+            if (level != ClientRuntime.animationWorld()) return;
             Entry entry = ENTRIES.computeIfAbsent(instance, ignored -> new Entry());
             entry.position = position;
             entry.group = group;
+            entry.awaitingNativeSetup = true;
         }
     }
 
     /** @return true when this instance has an explicit mechanism owner. */
     public static boolean beforeUpload(ScrollInstance instance) {
-        Entry entry;
         synchronized (ENTRIES) {
-            entry = ENTRIES.get(instance);
+            Entry entry = ENTRIES.get(instance);
+            if (entry == null) return false;
+            if (entry.awaitingNativeSetup || entry.lastPolicy == null || entry.lastPolicy == AnimationPolicy.FULL
+                    || instance.speedU != 0 || instance.speedV != 0) {
+                entry.awaitingNativeSetup = false;
+                entry.originalSpeedU = instance.speedU;
+                entry.originalSpeedV = instance.speedV;
+                entry.baseOffsetU = instance.offsetU;
+                entry.baseOffsetV = instance.offsetV;
+            }
+            apply(instance, entry, policy(entry), false);
+            return true;
         }
-        if (entry == null) {
-            return false;
-        }
-
-        if (instance.speedU != 0 || instance.speedV != 0) {
-            entry.originalSpeedU = instance.speedU;
-            entry.originalSpeedV = instance.speedV;
-            entry.baseOffsetU = instance.offsetU;
-            entry.baseOffsetV = instance.offsetV;
-        }
-        apply(instance, entry, false);
-        return true;
     }
 
     public static void onClientTick() {
-        snapshot().forEach(tracked -> apply(tracked.instance(), tracked.entry(), false));
-    }
-
-    public static void onFrame() {
-        long bucket = DistantAnimationController.currentAnimationBucket();
-        if (bucket == lastSampleBucket) {
-            return;
+        boolean enabled = DistantAnimationController.enabled();
+        synchronized (ENTRIES) {
+            ENTRIES.forEach((instance, entry) -> {
+                if (entry.awaitingNativeSetup || !enabled && entry.lastPolicy == AnimationPolicy.FULL) return;
+                apply(instance, entry, enabled ? policy(entry) : AnimationPolicy.FULL, false);
+            });
         }
-        lastSampleBucket = bucket;
-        snapshot().forEach(tracked -> {
-            if (policy(tracked.entry()) == AnimationPolicy.REDUCED) {
-                apply(tracked.instance(), tracked.entry(), true);
-            }
-        });
     }
 
-    private static void apply(ScrollInstance instance, Entry entry, boolean sampleReduced) {
-        AnimationPolicy policy = policy(entry);
+    public static void onFrame(long bucket) {
+        synchronized (ENTRIES) {
+            if (bucket == lastSampleBucket) return;
+            lastSampleBucket = bucket;
+            ENTRIES.forEach((instance, entry) -> {
+                if (!entry.awaitingNativeSetup && policy(entry) == AnimationPolicy.REDUCED) {
+                    apply(instance, entry, AnimationPolicy.REDUCED, true);
+                }
+            });
+        }
+    }
+
+    public static int size() {
+        synchronized (ENTRIES) { return ENTRIES.size(); }
+    }
+
+    public static void clear() {
+        synchronized (ENTRIES) {
+            ENTRIES.clear();
+            lastSampleBucket = Long.MIN_VALUE;
+        }
+    }
+
+    private static void apply(ScrollInstance instance, Entry entry, AnimationPolicy policy, boolean sampleReduced) {
         boolean changed = policy != entry.lastPolicy;
 
         if (policy == AnimationPolicy.FULL) {
@@ -82,7 +97,6 @@ public final class ScrollAnimationRegistry {
         } else {
             if (entry.lastPolicy != policy || (policy == AnimationPolicy.REDUCED && sampleReduced)) {
                 sample(entry);
-                changed = true;
             }
             changed |= instance.speedU != 0 || instance.speedV != 0
                     || instance.offsetU != entry.sampledOffsetU || instance.offsetV != entry.sampledOffsetV;
@@ -108,16 +122,7 @@ public final class ScrollAnimationRegistry {
     private static AnimationPolicy policy(Entry entry) {
         Minecraft minecraft = Minecraft.getInstance();
         Camera camera = minecraft.gameRenderer == null ? null : minecraft.gameRenderer.getMainCamera();
-        return DistantAnimationController.animationPolicy(entry.position == null ? null
-                : net.minecraft.world.phys.Vec3.atCenterOf(entry.position), entry.group, camera);
-    }
-
-    private static List<Tracked> snapshot() {
-        synchronized (ENTRIES) {
-            List<Tracked> tracked = new ArrayList<>(ENTRIES.size());
-            ENTRIES.forEach((instance, entry) -> tracked.add(new Tracked(instance, entry)));
-            return tracked;
-        }
+        return DistantAnimationController.animationPolicy(entry.position, entry.group, camera);
     }
 
     private static final class Entry {
@@ -130,8 +135,7 @@ public final class ScrollAnimationRegistry {
         private float sampledOffsetU;
         private float sampledOffsetV;
         private AnimationPolicy lastPolicy;
+        private boolean awaitingNativeSetup;
     }
 
-    private record Tracked(ScrollInstance instance, Entry entry) {
-    }
 }

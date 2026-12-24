@@ -1,4 +1,4 @@
-# GMF 0.1.3.3 — experimental multi-version builds
+# GMF 0.1.4 — experimental multi-version builds
 
 Seven production-mapped JARs can be built, but these are experimental ports,
 not seven fully in-world-validated releases. No publication is performed here.
@@ -19,7 +19,7 @@ Forge SRG reobfuscation / Fabric intermediary remapping; no unresolved placehold
 RU/EN parity; packaged licence notices; isolated startup on each loader.
 Do not label a target complete from compilation alone.
 
-## Verification, 2026-10-17
+## Historical verification of 0.1.3.3, 2026-10-17
 
 | Target | Create | Automated tests | Development client startup |
 | --- | --- | ---: | --- |
@@ -85,5 +85,5 @@ build. It changes only generated GMF mixin annotations, not upstream binaries.
 
 `verify-artifacts.ps1` checks bytecode, metadata, refmaps, RU/EN keys, licences,
 embedded MixinExtras and test results, then copies the seven exact production
-artifacts to `outputs/releases/0.1.3.3/multiversion` alongside SHA-256 hashes in
+artifacts to `outputs/releases/0.1.4/multiversion` alongside SHA-256 hashes in
 `artifacts.json`. No launcher installation, Git commit/push or publication occurs.

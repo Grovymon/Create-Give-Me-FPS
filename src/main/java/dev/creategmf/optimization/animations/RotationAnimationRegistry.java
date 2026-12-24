@@ -1,17 +1,18 @@
 package dev.creategmf.optimization.animations;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 
 import com.simibubi.create.content.kinetics.base.RotatingInstance;
 
 import dev.creategmf.optimization.animations.DistantAnimationController.AnimationPolicy;
+import dev.creategmf.config.MechanismAnimationGroup;
+import dev.creategmf.client.ClientRuntime;
 
 import net.createmod.catnip.animation.AnimationTickHolder;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 
 /**
@@ -26,70 +27,66 @@ public final class RotationAnimationRegistry {
     private RotationAnimationRegistry() {
     }
 
-    public static void register(RotatingInstance instance, BlockPos position, String ownerClassName) {
-        Entry entry;
+    public static void register(RotatingInstance instance, ClientLevel level, BlockPos position, MechanismAnimationGroup group) {
         synchronized (ENTRIES) {
-            entry = ENTRIES.computeIfAbsent(instance, ignored -> new Entry());
+            if (level != ClientRuntime.animationWorld()) return;
+            Entry entry = ENTRIES.computeIfAbsent(instance, ignored -> new Entry());
             entry.position = position;
-            entry.ownerClassName = ownerClassName;
+            entry.group = group;
             entry.originalSpeed = instance.rotationalSpeed;
             entry.baseOffset = instance.rotationOffset;
+            apply(instance, entry, policy(entry), true);
         }
-        apply(instance, entry, true);
     }
 
     public static void beforeUpload(RotatingInstance instance) {
-        Entry entry;
         synchronized (ENTRIES) {
-            entry = ENTRIES.get(instance);
+            Entry entry = ENTRIES.get(instance);
+            if (entry == null) return;
+            // Record genuine native values, not the zero injected by GMF
+            // during the previous STATIC/REDUCED sample.
+            if (entry.lastPolicy == AnimationPolicy.FULL || instance.rotationalSpeed != 0) {
+                entry.originalSpeed = instance.rotationalSpeed;
+                entry.baseOffset = instance.rotationOffset;
+            }
+            apply(instance, entry, policy(entry), false);
         }
-        if (entry == null) {
-            return;
-        }
-
-        AnimationPolicy policy = policy(entry);
-        if (instance.rotationalSpeed != 0) {
-            entry.originalSpeed = instance.rotationalSpeed;
-            entry.baseOffset = instance.rotationOffset;
-        } else if (policy == AnimationPolicy.FULL) {
-            entry.originalSpeed = 0;
-            entry.baseOffset = instance.rotationOffset;
-        }
-        apply(instance, entry, false);
     }
 
     public static void onClientTick() {
-        snapshot().forEach(tracked -> apply(tracked.instance(), tracked.entry(), false));
-    }
-
-    public static void onFrame() {
-        long bucket = DistantAnimationController.currentAnimationBucket();
-        if (bucket == lastSampleBucket) {
-            return;
-        }
-        lastSampleBucket = bucket;
-        snapshot().forEach(tracked -> {
-            if (policy(tracked.entry()) == AnimationPolicy.REDUCED) {
-                apply(tracked.instance(), tracked.entry(), true);
-            }
-        });
-    }
-
-    /**
-     * WeakHashMap may expunge collected keys during an ordinary read. Keeping a
-     * strong per-pass snapshot also prevents Flywheel uploads from structurally
-     * changing the registry while animation policies are being applied.
-     */
-    private static List<Tracked> snapshot() {
+        boolean enabled = DistantAnimationController.enabled();
         synchronized (ENTRIES) {
-            List<Tracked> tracked = new ArrayList<>(ENTRIES.size());
-            ENTRIES.forEach((instance, entry) -> tracked.add(new Tracked(instance, entry)));
-            return tracked;
+            ENTRIES.forEach((instance, entry) -> {
+                if (!enabled && entry.lastPolicy == AnimationPolicy.FULL) return;
+                apply(instance, entry, enabled ? policy(entry) : AnimationPolicy.FULL, false);
+            });
         }
     }
 
-    private static void apply(RotatingInstance instance, Entry entry, boolean sampleReduced) {
-        AnimationPolicy policy = policy(entry);
+    public static void onFrame(long bucket) {
+        synchronized (ENTRIES) {
+            if (bucket == lastSampleBucket) return;
+            lastSampleBucket = bucket;
+            ENTRIES.forEach((instance, entry) -> {
+                if (policy(entry) == AnimationPolicy.REDUCED) {
+                    apply(instance, entry, AnimationPolicy.REDUCED, true);
+                }
+            });
+        }
+    }
+
+    public static int size() {
+        synchronized (ENTRIES) { return ENTRIES.size(); }
+    }
+
+    public static void clear() {
+        synchronized (ENTRIES) {
+            ENTRIES.clear();
+            lastSampleBucket = Long.MIN_VALUE;
+        }
+    }
+
+    private static void apply(RotatingInstance instance, Entry entry, AnimationPolicy policy, boolean sampleReduced) {
         boolean changed = policy != entry.lastPolicy;
 
         if (policy == AnimationPolicy.FULL) {
@@ -99,7 +96,6 @@ public final class RotationAnimationRegistry {
         } else if (policy == AnimationPolicy.REDUCED) {
             if (sampleReduced || entry.lastPolicy != AnimationPolicy.REDUCED) {
                 entry.sampledOffset = sampledOffset(entry);
-                changed = true;
             }
             changed |= instance.rotationalSpeed != 0 || instance.rotationOffset != entry.sampledOffset;
             instance.rotationalSpeed = 0;
@@ -123,7 +119,7 @@ public final class RotationAnimationRegistry {
     private static AnimationPolicy policy(Entry entry) {
         Minecraft minecraft = Minecraft.getInstance();
         Camera camera = minecraft.gameRenderer == null ? null : minecraft.gameRenderer.getMainCamera();
-        return DistantAnimationController.animationPolicy(entry.position, entry.ownerClassName, camera);
+        return DistantAnimationController.animationPolicy(entry.position, entry.group, camera);
     }
 
     private static float sampledOffset(Entry entry) {
@@ -137,13 +133,11 @@ public final class RotationAnimationRegistry {
 
     private static final class Entry {
         private BlockPos position;
-        private String ownerClassName;
+        private MechanismAnimationGroup group;
         private float originalSpeed;
         private float baseOffset;
         private float sampledOffset;
         private AnimationPolicy lastPolicy;
     }
 
-    private record Tracked(RotatingInstance instance, Entry entry) {
-    }
 }

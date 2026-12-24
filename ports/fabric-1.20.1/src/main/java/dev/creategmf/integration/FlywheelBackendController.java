@@ -12,7 +12,7 @@ public final class FlywheelBackendController {
     private FlywheelBackendController() {}
     public static boolean apply(FlywheelBackendMode mode) {
         try {
-            CreateOcclusionController.clearForRendererChange();
+            CreateOcclusionController.onConfigurationChanged();
             // Save a separate config object, leaving this launch's live backend
             // untouched until restart. Retain all other Flywheel options.
             FabricFlwConfig pending = new FabricFlwConfig(FabricFlwConfig.PATH.toFile());

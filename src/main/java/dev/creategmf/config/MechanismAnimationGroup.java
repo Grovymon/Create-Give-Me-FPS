@@ -25,7 +25,8 @@ public enum MechanismAnimationGroup {
     PACKAGE_PORTS("packagePorts", "config.create_gmf.mechanism.package_ports"),
     BLAZE_BURNERS("blazeBurners", "config.create_gmf.mechanism.blaze_burners"),
     TRAINS_AND_RAILS("trainsAndRails", "config.create_gmf.mechanism.trains_and_rails"),
-    OTHER("other", "config.create_gmf.mechanism.other");
+    OTHER("other", "config.create_gmf.mechanism.other"),
+    AERONAUTICS("aeronautics", "config.create_gmf.mechanism.aeronautics");
 
     private final String configKey;
     private final String translationKey;
@@ -47,6 +48,7 @@ public enum MechanismAnimationGroup {
         if (className == null) {
             return OTHER;
         }
+        if (isAeronauticsBlock(className)) return AERONAUTICS;
         if (className.contains(".kinetics.belt.")) return BELTS;
         if (className.contains(".kinetics.flywheel.")) return FLYWHEELS;
         if (className.contains(".kinetics.steamEngine.")) return STEAM_ENGINES;
@@ -89,5 +91,9 @@ public enum MechanismAnimationGroup {
             return SHAFTS_AND_COGS;
         }
         return OTHER;
+    }
+
+    public static boolean isAeronauticsBlock(String className) {
+        return className.startsWith("dev.eriksonn.aeronautics.content.blocks.");
     }
 }

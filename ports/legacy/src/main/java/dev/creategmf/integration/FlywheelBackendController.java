@@ -10,7 +10,7 @@ public final class FlywheelBackendController {
     private FlywheelBackendController() {}
     public static boolean apply(FlywheelBackendMode mode) {
         try {
-            CreateOcclusionController.clearForRendererChange();
+            CreateOcclusionController.onConfigurationChanged();
             BackendType backend = switch (mode) {
                 case OFF -> BackendType.OFF;
                 case INDIRECT -> BackendType.BATCHING;

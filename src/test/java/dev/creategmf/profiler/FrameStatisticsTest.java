@@ -11,6 +11,15 @@ class FrameStatisticsTest {
     private static final double EPSILON = 0.000_001;
 
     @Test
+    void menuCanShowOnePercentLowWithoutChangingHudWindow() {
+        FrameTimeCollector frames = new FrameTimeCollector();
+        long start = System.nanoTime() - 6_000_000_000L;
+        for (int i = 0; i <= 300; i++) frames.recordFrame(start + i * 20_000_000L);
+        assertEquals(50.0, frames.menuSnapshot().onePercentLow(), EPSILON);
+        assertEquals(0.0, frames.snapshot().onePercentLow(), EPSILON);
+    }
+
+    @Test
     void returnsEmptyForNoSamples() {
         assertEquals(FrameStatistics.EMPTY, FrameStatistics.fromNanos(new long[0]));
     }

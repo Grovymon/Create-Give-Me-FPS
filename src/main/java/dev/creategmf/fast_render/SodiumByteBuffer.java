@@ -9,9 +9,8 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 
 import com.mojang.blaze3d.vertex.VertexFormat;
 import dev.creategmf.mixin.fast_render.BufferBuilderAccessor;
+import dev.creategmf.config.GmfConfig;
 import dev.engine_room.flywheel.lib.util.ShadersModHelper;
-import it.unimi.dsi.fastutil.longs.Long2IntMap;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import net.caffeinemc.mods.sodium.api.math.MatrixHelper;
 import net.caffeinemc.mods.sodium.api.util.NormI8;
 import net.caffeinemc.mods.sodium.api.vertex.buffer.VertexBufferWriter;
@@ -42,8 +41,6 @@ import java.lang.Math;
 @MethodsReturnNonnullByDefault
 @ParametersAreNonnullByDefault
 public class SodiumByteBuffer implements SuperByteBuffer {
-    private static final Long2IntMap WORLD_LIGHT_CACHE = new Long2IntOpenHashMap();
-
     private final TemplateMesh template;
     private final int[] shadeSwapVertices;
 
@@ -282,7 +279,7 @@ public class SodiumByteBuffer implements SuperByteBuffer {
 
     public static int getLight(BlockAndTintGetter world, Vector3f lightPos) {
         BlockPos pos = BlockPos.containing(lightPos.x(), lightPos.y(), lightPos.z());
-        return WORLD_LIGHT_CACHE.computeIfAbsent(pos.asLong(), $ -> LevelRenderer.getLightColor(world, pos));
+        return LevelRenderer.getLightColor(world, pos);
     }
 
     public int getLight(Vector3f lightPos) {
@@ -788,6 +785,7 @@ public class SodiumByteBuffer implements SuperByteBuffer {
     }
 
     public boolean renderIntoSodium(PoseStack input, VertexConsumer builder) {
+        if (!GmfConfig.useAcceleratedRenderer()) return false;
         VertexBufferWriter writer = VertexBufferWriter.tryOf(builder);
         if (writer == null) return false;
         if (builder instanceof BufferBuilder bb) {
@@ -810,9 +808,10 @@ public class SodiumByteBuffer implements SuperByteBuffer {
 
     @Override
     public void renderInto(PoseStack input, VertexConsumer builder) {
-        if (!renderIntoSodium(input, builder)) {
-            defaultRenderInto(input, builder);
+        try {
+            if (!renderIntoSodium(input, builder)) defaultRenderInto(input, builder);
+        } finally {
+            reset();
         }
-        reset();
     }
 }

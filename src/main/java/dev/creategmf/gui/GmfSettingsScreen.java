@@ -40,10 +40,6 @@ public final class GmfSettingsScreen extends GmfScreen {
     private static final int MAX_ANIMATION_DISTANCE = 32;
     private static final int[] REDUCED_ANIMATION_FPS = {1, 2, 5, 10, 15, 20, 30};
     private static final int[] ANIMATION_UPDATE_TICKS = {1, 2, 3, 4, 5};
-    private static final PcProfile[] PRESETS = {
-            PcProfile.POTATO, PcProfile.LOW, PcProfile.MEDIUM,
-            PcProfile.ABOVE_AVERAGE, PcProfile.HIGH, PcProfile.ULTRA
-    };
     private static final String FEEDBACK_URL = "https://github.com/Grovymon/Create-Give-Me-FPS/issues";
     private static final ResourceLocation MOD_ICON = ResourceLocation.fromNamespaceAndPath("create_gmf", "textures/gui/logo.png");
 
@@ -59,9 +55,6 @@ public final class GmfSettingsScreen extends GmfScreen {
     private int contentLeft;
     private int contentRight;
     private boolean individualMechanismsOpen;
-    private int profileButtonX;
-    private int profileButtonY;
-    private int profileButtonWidth;
     private int scrollOffset;
     private int maxScroll;
     private int drawnContentBottom;
@@ -85,6 +78,7 @@ public final class GmfSettingsScreen extends GmfScreen {
     }
 
     private void rebuildSearchBox() {
+        setFocused(null);
         if (searchBox != null) {
             removeWidget(searchBox);
             searchBox = null;
@@ -99,14 +93,10 @@ public final class GmfSettingsScreen extends GmfScreen {
             animationDistanceInput.setMaxLength(2);
             animationDistanceInput.setFilter(value -> value.isEmpty() || value.matches("\\d{1,2}"));
             animationDistanceInput.setBordered(false);
-            // The actual value is painted by sliderRow so it can be centred in
-            // the numeric box.  Do not render EditBox itself: some render
-            // paths ignore a transparent text colour and leave a second,
-            // left-aligned copy of the digits beside the centred value.
-            animationDistanceInput.setTextColor(0x00E0DDD6);
+            // Register for input only: sliderRow draws one centred copy of the value.
             animationDistanceInput.setValue(Integer.toString(GmfConfig.CLIENT.distantAnimationDistance.get().intValue()));
             animationDistanceInput.setResponder(this::applyAnimationDistanceText);
-            addRenderableWidget(animationDistanceInput);
+            addWidget(animationDistanceInput);
         }
         if (page != Page.MECHANISMS || !individualMechanismsOpen) {
             return;
@@ -128,11 +118,12 @@ public final class GmfSettingsScreen extends GmfScreen {
         drawNavigation(graphics, mouseX, mouseY);
         beginContent();
         int viewportBottom = contentViewportBottom();
-        drawnContentBottom = 78;
+        drawnContentBottom = VIEW_TOP;
         drawingScrollableContent = true;
-        graphics.enableScissor(contentLeft, 78, contentRight, viewportBottom);
+        graphics.enableScissor(contentLeft, VIEW_TOP, contentRight, viewportBottom);
         graphics.pose().pushPose();
         graphics.pose().translate(0, -scrollOffset, 0);
+        cardStart = drawPageHeading(graphics);
         int scrolledMouseY = mouseY + scrollOffset;
         switch (page) {
             case MECHANISMS -> {
@@ -155,66 +146,106 @@ public final class GmfSettingsScreen extends GmfScreen {
         drawTooltips(graphics, mouseX, mouseY);
     }
 
-    private void drawShell(GuiGraphics graphics) {
-        if (minecraft != null && minecraft.level != null) {
-            graphics.fill(0, 0, width, height, 0x9A050709);
-        } else {
-            graphics.fill(0, 0, width, height, 0xFF090B0E);
+    private static final int VIEW_TOP = 53;
+    private int cardStart;
+    private long nextSample;
+    private dev.creategmf.profiler.FrameStatistics stats = dev.creategmf.profiler.FrameStatistics.EMPTY;
+    private final String version = net.neoforged.fml.ModList.get().getModContainerById("create_gmf")
+            .map(mod -> mod.getModInfo().getVersion().toString()).orElse("");
+
+    private void drawShell(GuiGraphics g) {
+        g.fillGradient(0, 0, width, height, 0xDB211D1B, 0xEC101116);
+        panelLeft = Math.max(5, (width - 900) / 2);
+        panelRight = width - panelLeft;
+        surface(g, panelLeft, 5, panelRight - panelLeft, height - 10, 0xFF37343C, 0xFF17191F);
+        g.fill(panelLeft + 2, 7, panelRight - 2, 46, 0xFF202229);
+        g.fill(panelLeft + 2, 46, panelRight - 2, 47, 0xFF35373E);
+        g.fill(panelLeft + 1, 47, panelLeft + sidebarWidth(), height - 37, 0xFF1B1D24);
+        g.fill(panelLeft + 2, height - 37, panelRight - 2, height - 7, 0xFF202229);
+    }
+
+    private void drawTopBar(GuiGraphics g, int mx, int my) {
+        g.blit(MOD_ICON, panelLeft + 8, 12, 28, 28, 0, 0, 64, 64, 64, 64);
+        int right = panelRight - 9;
+        int profileX = right - 207;
+        Component label = Component.translatable("gui.create_gmf.profile_label");
+        int labelX = profileX - 7 - font.width(label);
+        boolean wide = labelX > panelLeft + 160;
+        if (wide) g.drawString(font, label, labelX, 22, 0xFFA0A4AD, false);
+        int room = (wide ? labelX : profileX) - panelLeft - 46;
+        g.drawString(font, room >= font.width("Create: Give Me FPS") ? "Create: Give Me FPS" : "GMF",
+                panelLeft + 41, 15, 0xFFF5F2EB, false);
+        if (room >= font.width(version)) g.drawString(font, version, panelLeft + 41, 28, 0xFFA1A7B3, false);
+        drawDropdownValue(g, profileX, 12, 131, Component.translatable(GmfConfig.CLIENT.pcProfile.get().translationKey()),
+                false, mx, my);
+        addHitArea(profileX, 12, 131, 28, () -> minecraft.setScreen(new GmfProfileSelectionScreen(this)));
+        drawAction(g, right - 70, 12, 70, Component.translatable("gui.create_gmf.reset_short"), false, mx, my);
+        addHitArea(right - 70, 12, 70, 28, this::reset);
+        int bottom = height - 32;
+        boolean restart = RendererRestartTracker.isRestartRequired();
+        Component hint = Component.translatable(restart ? "gui.create_gmf.restart_short" : "gui.create_gmf.profile_dialog_hint");
+        g.drawString(font, trim(hint, right - panelLeft - 92), panelLeft + 10, bottom + 7,
+                restart ? 0xFFFF7777 : 0xFFA1A7B3, false);
+        boolean hover = contains(right - 72, bottom, 72, 21, mx, my);
+        surface(g, right - 72, bottom, 72, 21, 0xFFEDB86A, hover ? 0xFFFFD798 : 0xFFD6A461);
+        Component done = Component.translatable("gui.done");
+        g.drawString(font, done, right - 36 - font.width(done) / 2, bottom + 7, 0xFF20170D, false);
+        addHitArea(right - 72, bottom, 72, 21, this::onClose);
+    }
+
+    private void drawNavigation(GuiGraphics g, int mx, int my) {
+        int x = panelLeft + 5, w = sidebarWidth() - 10;
+        int y = VIEW_TOP;
+        if (height >= 290) {
+            g.drawString(font, Component.translatable("gui.create_gmf.sections"), x + 7, y + 4, 0xFF999FAE, false);
+            y += 20;
         }
-        int panelWidth = Math.min(1120, width - 32);
-        panelLeft = (width - panelWidth) / 2;
-        panelRight = panelLeft + panelWidth;
-        graphics.fill(panelLeft, 8, panelRight, height - 8, 0xF0141517);
-        outline(graphics, panelLeft, 8, panelRight, height - 8, 0xFF8C6331);
-    }
-
-    private void drawTopBar(GuiGraphics graphics, int mouseX, int mouseY) {
-        int top = 16;
-        int bottom = 66;
-        graphics.fill(panelLeft + 8, top, panelRight - 8, bottom, 0xFF1B1B1B);
-        outline(graphics, panelLeft + 8, top, panelRight - 8, bottom, 0xFF604526);
-        int side = sidebarWidth();
-        graphics.blit(MOD_ICON, panelLeft + 20, top + 7, 36, 36,
-                0, 0, 64, 64, 64, 64);
-        int x = panelLeft + side + 18;
-        Component profileLabel = Component.translatable("gui.create_gmf.profile_label");
-        graphics.drawString(font, profileLabel, x, top + 20, 0xFFE4BB67);
-        x += font.width(profileLabel) + 8;
-        int resetWidth = 92;
-        profileButtonX = x;
-        profileButtonY = top + 10;
-        profileButtonWidth = Math.max(88, Math.min(150, panelRight - 18 - resetWidth - 10 - x));
-        drawDropdownValue(graphics, profileButtonX, profileButtonY, profileButtonWidth,
-                Component.translatable(GmfConfig.CLIENT.pcProfile.get().translationKey()), false,
-                mouseX, mouseY);
-        addHitArea(profileButtonX, profileButtonY, profileButtonWidth, 28,
-                () -> minecraft.setScreen(new GmfProfileSelectionScreen(this)));
-        drawAction(graphics, panelRight - 18 - resetWidth, top + 10, resetWidth,
-                Component.translatable("gui.create_gmf.reset_short"), false,
-                mouseX, mouseY);
-        addHitArea(panelRight - 18 - resetWidth, top + 10, resetWidth, 28, this::reset);
-    }
-
-    private void drawNavigation(GuiGraphics graphics, int mouseX, int mouseY) {
-        int x = panelLeft + 14;
-        int w = sidebarWidth() - 16;
-        int y = 78;
-        int available = Math.max(120, contentViewportBottom() - y);
-        int step = Math.max(22, Math.min(38, available / Page.values().length));
-        int buttonHeight = Math.max(19, step - 4);
+        int step = Math.min(34, (contentViewportBottom() - y) / Page.values().length);
         for (Page option : Page.values()) {
             boolean selected = option == page;
-            drawAction(graphics, x, y, w, buttonHeight, Component.translatable(option.key), selected, mouseX, mouseY);
-            addHitArea(x, y, w, buttonHeight, () -> switchPage(option));
+            boolean hover = contains(x, y, w, step - 3, mx, my);
+            if (selected || hover) surface(g, x, y, w, step - 3, selected ? 0xFF765B36 : 0xFF3C404B,
+                    selected ? 0xFF3A2F21 : 0xFF292C35);
+            int color = selected ? 0xFFF4C888 : 0xFFB5BAC5;
+            int baseline = y + (step - 11) / 2;
+            g.drawString(font, option.symbol, x + 5, baseline, color, false);
+            g.drawString(font, trim(Component.translatable(option.key), w - 20), x + 16, baseline, color, false);
+            addHitArea(x, y, w, step - 3, () -> switchPage(option));
             y += step;
         }
+    }
+
+    private int drawPageHeading(GuiGraphics g) {
+        int w = contentRight - contentLeft;
+        g.drawString(font, Component.translatable(page.key), contentLeft, VIEW_TOP + 2, 0xFFF5F2EB, false);
+        int y = drawWrappedText(g, Component.translatable(page.key + ".hint"), contentLeft,
+                VIEW_TOP + 15, w, 0xFFA2A7B3) + 6;
+        if (page != Page.MECHANISMS || individualMechanismsOpen) return y;
+        long now = Util.getMillis();
+        if (now >= nextSample) {
+            stats = dev.creategmf.profiler.FrameTimeCollector.INSTANCE.menuSnapshot();
+            nextSample = now + 1000;
+        }
+        int cell = (w - 8) / 3;
+        metric(g, contentLeft, y, cell, "FPS", stats.averageFps());
+        metric(g, contentLeft + cell + 4, y, cell, "1% Low", stats.onePercentLow());
+        metric(g, contentLeft + 2 * cell + 8, y, cell, Component.translatable("gui.create_gmf.frame_ms").getString(),
+                stats.averageMilliseconds());
+        return y + 38;
+    }
+
+    private void metric(GuiGraphics g, int x, int y, int w, String label, double value) {
+        surface(g, x, y, w, 32, 0xFF343843, 0xFF22252D);
+        g.drawString(font, label, x + 5, y + 5, 0xFFA2A7B3, false);
+        g.drawString(font, value > 0 ? Double.toString(Math.round(value * 10) / 10.0) : "—",
+                x + 5, y + 18, 0xFFF2C07C, false);
     }
 
     private void drawMechanisms(GuiGraphics graphics, int mouseX, int mouseY) {
         beginContent();
         int cardWidth = contentRight - contentLeft;
         int left = contentLeft;
-        int y = 78;
+        int y = cardStart;
         int cardTop = y;
         y = beginCard(graphics, left, y, cardWidth, Component.translatable("gui.create_gmf.card.general"));
         y = toggleRow(graphics, left, y, cardWidth, Component.translatable("gui.create_gmf.all_mechanisms"),
@@ -297,6 +328,8 @@ public final class GmfSettingsScreen extends GmfScreen {
                     GmfConfig.CLIENT.crushingOutputRendering.set(!GmfConfig.CLIENT.crushingOutputRendering.get());
                     customAndSave();
                 }, mouseX, mouseY);
+        addTooltipArea(left, y - 29, cardWidth - 64, 22,
+                Component.translatable("gui.create_gmf.settings.crushing_hint"));
         endCard(graphics, left, cardTop, cardWidth, y);
 
     }
@@ -304,7 +337,7 @@ public final class GmfSettingsScreen extends GmfScreen {
     private void drawIndividualMechanisms(GuiGraphics graphics, int mouseX, int mouseY) {
         beginContent();
         int width = contentRight - contentLeft;
-        int y = 78;
+        int y = cardStart;
         int top = y;
         y = beginCard(graphics, contentLeft, y, width, Component.translatable("gui.create_gmf.card.mechanism_list"));
         drawAction(graphics, contentLeft + 12, y, 110, Component.translatable("gui.create_gmf.back"), false, mouseX, mouseY);
@@ -319,7 +352,7 @@ public final class GmfSettingsScreen extends GmfScreen {
             searchBox.setY(y - scrollOffset);
             searchBox.setWidth(width - 24);
             searchBox.setHeight(18);
-            searchBox.visible = searchBox.getY() >= 78 && searchBox.getY() + 18 <= contentViewportBottom();
+            searchBox.visible = searchBox.getY() >= VIEW_TOP && searchBox.getY() + 18 <= contentViewportBottom();
             y += 28;
         }
         int found = 0;
@@ -343,7 +376,7 @@ public final class GmfSettingsScreen extends GmfScreen {
     private void drawParticles(GuiGraphics graphics, int mouseX, int mouseY) {
         beginContent();
         int w = contentRight - contentLeft;
-        int y = beginCard(graphics, contentLeft, 78, w, Component.translatable("gui.create_gmf.card.particles"));
+        int y = beginCard(graphics, contentLeft, cardStart, w, Component.translatable("gui.create_gmf.card.particles"));
         y = cycleRow(graphics, contentLeft, y, w, Component.translatable("config.create_gmf.create_particles"),
                 Component.translatable(GmfConfig.CLIENT.createParticleMode.get().translationKey()), () -> {
                     GmfConfig.CLIENT.createParticleMode.set(next(CreateParticleMode.values(),
@@ -385,14 +418,14 @@ public final class GmfSettingsScreen extends GmfScreen {
                     customAndSave();
                 }, mouseX, mouseY);
         y = drawWrappedText(graphics, Component.translatable("gui.create_gmf.particles.note"), contentLeft + 12, y + 5,
-                w - 24, 0xFFA9A196);
-        endCard(graphics, contentLeft, 78, w, y + 8);
+                w - 24, 0xFFA1A7B3);
+        endCard(graphics, contentLeft, cardStart, w, y + 8);
     }
 
     private void drawFlywheel(GuiGraphics graphics, int mouseX, int mouseY) {
         beginContent();
         int w = contentRight - contentLeft;
-        int y = beginCard(graphics, contentLeft, 78, w, Component.translatable("gui.create_gmf.card.flywheel"));
+        int y = beginCard(graphics, contentLeft, cardStart, w, Component.translatable("gui.create_gmf.card.flywheel"));
         y = cycleRow(graphics, contentLeft, y, w, Component.translatable("gui.create_gmf.flywheel_renderer"),
                 Component.translatable(GmfConfig.CLIENT.flywheelBackend.get().translationKey()), () -> {
                     FlywheelBackendMode next = next(FlywheelBackendMode.values(), GmfConfig.CLIENT.flywheelBackend.get());
@@ -411,42 +444,42 @@ public final class GmfSettingsScreen extends GmfScreen {
                     customAndSave();
                 }, mouseX, mouseY);
         y = drawWrappedText(graphics, Component.translatable("gui.create_gmf.accelerated_renderer_hint"),
-                contentLeft + 12, y + 5, w - 24, 0xFFA9A196);
+                contentLeft + 12, y + 5, w - 24, 0xFFA1A7B3);
         if (RendererRestartTracker.isRestartRequired()) {
             y = drawWrappedText(graphics, Component.translatable("gui.create_gmf.settings.flywheel_hint"), contentLeft + 12,
                     y + 5, w - 24, 0xFFFF5B52);
         }
-        endCard(graphics, contentLeft, 78, w, y + 8);
+        endCard(graphics, contentLeft, cardStart, w, y + 8);
     }
 
     private void drawShaders(GuiGraphics graphics, int mouseX, int mouseY) {
         beginContent();
         int w = contentRight - contentLeft;
-        int y = beginCard(graphics, contentLeft, 78, w, Component.translatable("gui.create_gmf.card.shaders"));
+        int y = beginCard(graphics, contentLeft, cardStart, w, Component.translatable("gui.create_gmf.card.shaders"));
         boolean active = ShaderStatusDetector.isShaderPackActive();
         graphics.drawString(font, Component.translatable(active ? "gui.create_gmf.shaders.active" : "gui.create_gmf.shaders.inactive"),
-                contentLeft + 12, y + 8, active ? 0xFFE4BB67 : 0xFF79B96B);
+                contentLeft + 12, y + 8, active ? 0xFFF2C07C : 0xFF79B96B);
         y = drawWrappedText(graphics, Component.translatable("gui.create_gmf.shaders.note"), contentLeft + 12, y + 30,
-                w - 24, 0xFFA9A196);
+                w - 24, 0xFFA1A7B3);
         var overlappingOptimizers = ModCompatibilityDetector.overlappingOptimizers();
         if (!overlappingOptimizers.isEmpty()) {
             y = drawWrappedText(graphics,
                     Component.translatable("gui.create_gmf.compatibility.overlap", String.join(", ", overlappingOptimizers)),
                     contentLeft + 12, y + 8, w - 24, 0xFFFFC36B);
         }
-        endCard(graphics, contentLeft, 78, w, y + 8);
+        endCard(graphics, contentLeft, cardStart, w, y + 8);
     }
 
     private void drawOther(GuiGraphics graphics, int mouseX, int mouseY) {
         beginContent();
         int w = contentRight - contentLeft;
-        int y = beginCard(graphics, contentLeft, 78, w, Component.translatable("gui.create_gmf.card.other"));
+        int y = beginCard(graphics, contentLeft, cardStart, w, Component.translatable("gui.create_gmf.card.other"));
         y = toggleRow(graphics, contentLeft, y, w, Component.translatable("config.create_gmf.enable"),
                 GmfConfig.CLIENT.enabled.get(), () -> {
                 GmfConfig.CLIENT.enabled.set(!GmfConfig.CLIENT.enabled.get());
                 customAndRefresh();
             }, mouseX, mouseY);
-        endCard(graphics, contentLeft, 78, w, y);
+        endCard(graphics, contentLeft, cardStart, w, y);
 
         int developerTop = y + 18;
         y = beginCard(graphics, contentLeft, developerTop, w, Component.translatable("gui.create_gmf.developer.title"));
@@ -468,10 +501,9 @@ public final class GmfSettingsScreen extends GmfScreen {
             addHitArea(contentLeft + 12, y, loggingButtonWidth, 28,
                     recording ? DeveloperDiagnostics.INSTANCE::stopLoggingAndSave
                             : DeveloperDiagnostics.INSTANCE::startLogging);
-            graphics.drawString(font, Component.translatable(recording ? "gui.create_gmf.developer.logging_active"
-                    : "gui.create_gmf.developer.logging_inactive"), contentLeft + 20 + loggingButtonWidth, y + 10,
-                    recording ? 0xFF79B96B : 0xFFA9A196);
-            y += 38;
+            y = drawWrappedText(graphics, Component.translatable(recording ? "gui.create_gmf.developer.logging_active"
+                    : "gui.create_gmf.developer.logging_inactive"), contentLeft + 12, y + 34, w - 24,
+                    recording ? 0xFF79B96B : 0xFFA1A7B3) + 8;
             y = toggleRow(graphics, contentLeft, y, w, Component.translatable("config.create_gmf.developer_auto_spikes"),
                     GmfConfig.CLIENT.automaticSpikeDetection.get(), () -> {
                         GmfConfig.CLIENT.automaticSpikeDetection.set(!GmfConfig.CLIENT.automaticSpikeDetection.get());
@@ -481,66 +513,64 @@ public final class GmfSettingsScreen extends GmfScreen {
                     Component.translatable(DeveloperLogLevel.NORMAL.translationKey()), () -> { }, () -> { },
                     Component.translatable("tooltip.create_gmf.developer_level"), mouseX, mouseY);
             y = drawWrappedText(graphics, Component.translatable("gui.create_gmf.developer.log_folder",
-                    DeveloperDiagnostics.INSTANCE.logPath()), contentLeft + 12, y + 3, w - 24, 0xFFA9A196) + 8;
-            int actionWidth = Math.max(120, (w - 36) / 2);
-            drawAction(graphics, contentLeft + 12, y, actionWidth, Component.translatable("gui.create_gmf.developer.open_folder"),
-                    false, mouseX, mouseY);
-            addHitArea(contentLeft + 12, y, actionWidth, 28, DeveloperDiagnostics.INSTANCE::openLogFolder);
-            drawAction(graphics, contentLeft + 24 + actionWidth, y, actionWidth,
-                    Component.translatable("gui.create_gmf.developer.copy_path"), false, mouseX, mouseY);
-            addHitArea(contentLeft + 24 + actionWidth, y, actionWidth, 28, DeveloperDiagnostics.INSTANCE::copyLogPath);
-            y += 38;
-            drawAction(graphics, contentLeft + 12, y, actionWidth,
-                    Component.translatable("gui.create_gmf.developer.mark_problem"), false, mouseX, mouseY);
-            addHitArea(contentLeft + 12, y, actionWidth, 28, DeveloperDiagnostics.INSTANCE::requestMarker);
-            drawAction(graphics, contentLeft + 24 + actionWidth, y, actionWidth,
-                    Component.translatable("gui.create_gmf.developer.save_report"), false, mouseX, mouseY);
-            addHitArea(contentLeft + 24 + actionWidth, y, actionWidth, 28, DeveloperDiagnostics.INSTANCE::requestManualCapture);
+                    DeveloperDiagnostics.INSTANCE.logPath()), contentLeft + 12, y + 3, w - 24, 0xFFA1A7B3) + 8;
+            y = developerAction(graphics, y, "open_folder", DeveloperDiagnostics.INSTANCE::openLogFolder, mouseX, mouseY);
+            y = developerAction(graphics, y, "copy_path", DeveloperDiagnostics.INSTANCE::copyLogPath, mouseX, mouseY);
+            y = developerAction(graphics, y, "mark_problem", DeveloperDiagnostics.INSTANCE::requestMarker, mouseX, mouseY);
+            y = developerAction(graphics, y, "save_report", DeveloperDiagnostics.INSTANCE::requestManualCapture, mouseX, mouseY);
             y = drawWrappedText(graphics, Component.translatable("gui.create_gmf.developer.last_event",
-                    DeveloperDiagnostics.INSTANCE.lastEventText()), contentLeft + 12, y + 40, w - 24, 0xFFE4BB67);
+                    DeveloperDiagnostics.INSTANCE.lastEventText()), contentLeft + 12, y + 4, w - 24, 0xFFF2C07C);
             Component actionMessage = DeveloperDiagnostics.INSTANCE.lastActionMessage();
             if (!actionMessage.getString().isBlank()) {
                 y = drawWrappedText(graphics, actionMessage,
-                        contentLeft + 12, y + 4, w - 24, 0xFFA9A196);
+                        contentLeft + 12, y + 4, w - 24, 0xFFA1A7B3);
             }
         }
         endCard(graphics, contentLeft, developerTop, w, y + 8);
     }
 
+    private int developerAction(GuiGraphics g, int y, String key, Runnable action, int mx, int my) {
+        int w = Math.min(240, contentRight - contentLeft - 24);
+        drawAction(g, contentLeft + 12, y, w, Component.translatable("gui.create_gmf.developer." + key), false, mx, my);
+        addHitArea(contentLeft + 12, y, w, 28, action);
+        return y + 33;
+    }
+
     private void drawFeedback(GuiGraphics graphics, int mouseX, int mouseY) {
         beginContent();
         int w = contentRight - contentLeft;
-        int y = beginCard(graphics, contentLeft, 78, w, Component.translatable("gui.create_gmf.card.feedback"));
+        int y = beginCard(graphics, contentLeft, cardStart, w, Component.translatable("gui.create_gmf.card.feedback"));
         y = drawWrappedText(graphics, Component.translatable("gui.create_gmf.feedback.description"), contentLeft + 12,
                 y + 6, w - 24, 0xFFE4E0D8) + 8;
-        drawAction(graphics, contentLeft + 12, y, 180, Component.translatable("gui.create_gmf.feedback.github"), false,
+        drawAction(graphics, contentLeft + 12, y, Math.min(180, w - 24), Component.translatable("gui.create_gmf.feedback.github"), false,
                 mouseX, mouseY);
-        addHitArea(contentLeft + 12, y, 180, 28, () -> Util.getPlatform().openUri(FEEDBACK_URL));
-        endCard(graphics, contentLeft, 78, w, y + 40);
+        addHitArea(contentLeft + 12, y, Math.min(180, w - 24), 28, () -> Util.getPlatform().openUri(FEEDBACK_URL));
+        endCard(graphics, contentLeft, cardStart, w, y + 40);
     }
 
     private void beginContent() {
-        contentLeft = panelLeft + sidebarWidth() + 18;
-        contentRight = panelRight - 18;
+        contentLeft = panelLeft + sidebarWidth() + 8;
+        contentRight = panelRight - 10;
     }
 
     private int contentViewportBottom() {
-        return Math.max(96, height - 18);
+        return height - 41;
     }
 
     private int sidebarWidth() {
-        return Math.min(260, Math.max(130, (panelRight - panelLeft) / 5));
+        return Math.clamp((panelRight - panelLeft) / 5, 108, 166);
     }
 
     private int beginCard(GuiGraphics graphics, int x, int y, int width, Component title) {
-        graphics.fill(x, y, x + width, y + 34, 0xFF222120);
-        outline(graphics, x, y, x + width, y + 34, 0xFF5F472A);
-        graphics.drawString(font, trim(title, width - 24), x + 12, y + 12, 0xFFE4BB67);
-        return y + 42;
+        surface(graphics, x, y, width, 25, 0xFF343742, 0xFF20232B);
+        graphics.drawString(font, trim(title, width - 24), x + 12, y + 9, 0xFFF0D7B4, false);
+        return y + 33;
     }
 
     private void endCard(GuiGraphics graphics, int x, int top, int width, int bottom) {
-        outline(graphics, x, top, x + width, bottom + 8, 0xFF5F472A);
+        graphics.fill(x, top + 20, x + 1, bottom + 6, 0xFF343742);
+        graphics.fill(x + width - 1, top + 20, x + width, bottom + 6, 0xFF343742);
+        graphics.fill(x + 1, bottom + 6, x + width - 1, bottom + 7, 0xFF343742);
         drawnContentBottom = Math.max(drawnContentBottom, bottom + 8);
     }
 
@@ -555,7 +585,7 @@ public final class GmfSettingsScreen extends GmfScreen {
 
     private int cycleRow(GuiGraphics graphics, int x, int y, int width, Component label, Component value,
             Runnable forwardAction, Runnable backwardAction, Component tooltip, int mouseX, int mouseY) {
-        int valueWidth = Math.min(150, Math.max(108, width / 3));
+        int valueWidth = Math.clamp(width / 3, 92, 150);
         int labelBottom = drawWrappedRowLabel(graphics, x, y, width - valueWidth - 20, label);
         int valueX = x + width - valueWidth - 10;
         drawValue(graphics, valueX, y - 3, valueWidth, value, mouseX, mouseY);
@@ -584,17 +614,26 @@ public final class GmfSettingsScreen extends GmfScreen {
             graphics.fill(tickX, controlsY + 5, tickX + 1, controlsY + 11, 0xFF8D7043);
         }
         int knob = barLeft + (int) ((barRight - barLeft) * (value - min) / (double) (max - min));
-        graphics.fill(knob - 3, controlsY + 3, knob + 4, controlsY + 13, 0xFFE4BB67);
+        graphics.fill(barLeft, controlsY + 7, knob, controlsY + 9, 0xFFE9B367);
+        surface(graphics, knob - 5, controlsY + 3, 10, 10, 0xFFFFD798, 0xFFE9B367);
         if (animationDistanceInput != null) {
+            if (!animationDistanceInput.isFocused() && !animationDistanceInput.getValue().equals(Integer.toString(value))) {
+                syncingAnimationDistanceInput = true;
+                try {
+                    animationDistanceInput.setValue(Integer.toString(value));
+                } finally {
+                    syncingAnimationDistanceInput = false;
+                }
+            }
             drawValueBackground(graphics, inputX, controlsY - 3, 38, mouseX, mouseY);
             String inputValue = animationDistanceInput.getValue();
-            graphics.drawCenteredString(font, inputValue, inputX + 19, controlsY + 3, 0xFFE0DDD6);
+            graphics.drawCenteredString(font, inputValue, inputX + 19, controlsY + 3, 0xFFE7E9ED);
             // Retain a visible caret while the keyboard field owns focus.  It
             // is deliberately drawn beside the centred text instead of letting
             // EditBox reintroduce its left-aligned, clipped rendering.
             if (animationDistanceInput.isFocused() && (Util.getMillis() / 500L) % 2L == 0L) {
                 int caretX = inputX + 19 + font.width(inputValue) / 2 + 1;
-                graphics.fill(caretX, controlsY + 3, caretX + 1, controlsY + 12, 0xFFE4BB67);
+                graphics.fill(caretX, controlsY + 3, caretX + 1, controlsY + 12, 0xFFF2C07C);
             }
         } else {
             drawValue(graphics, inputX, controlsY - 3, 38, Component.literal(Integer.toString(value)), mouseX, mouseY);
@@ -615,11 +654,9 @@ public final class GmfSettingsScreen extends GmfScreen {
             animationDistanceInput.setY(controlsY - scrollOffset + 2);
             animationDistanceInput.setWidth(38);
             animationDistanceInput.setHeight(16);
-            // Input focus and keyboard handling work through Screen's focused
-            // child even when it is not rendered.  The full visual field is
-            // drawn above, which guarantees that no left-aligned ghost digits
-            // can appear in the value box.
-            animationDistanceInput.visible = false;
+            animationDistanceInput.visible = controlsY - scrollOffset >= VIEW_TOP
+                    && controlsY - scrollOffset + 16 <= contentViewportBottom();
+            if (!animationDistanceInput.visible && animationDistanceInput.isFocused()) setFocused(null);
             // Keep the complete visual value field clickable, even though the
             // edit control is intentionally only as wide as its centred text.
             addHitArea(inputX, controlsY - 3, 38, 20, this::focusAnimationDistanceInput);
@@ -630,21 +667,22 @@ public final class GmfSettingsScreen extends GmfScreen {
     }
 
     private void focusAnimationDistanceInput() {
-        if (animationDistanceInput == null) return;
+        if (animationDistanceInput == null || !animationDistanceInput.visible) return;
         setFocused(animationDistanceInput);
         animationDistanceInput.setFocused(true);
-        animationDistanceInput.setCursorPosition(animationDistanceInput.getValue().length());
+        animationDistanceInput.moveCursorToEnd(false);
+        animationDistanceInput.setHighlightPos(0);
     }
 
     private void drawRowLabel(GuiGraphics graphics, int x, int y, int width, Component label) {
-        graphics.drawString(font, trim(label, Math.max(36, width - 10)), x + 12, y + 3, 0xFFE0DDD6);
+        graphics.drawString(font, trim(label, Math.max(36, width - 10)), x + 12, y + 3, 0xFFE7E9ED);
     }
 
     private int drawWrappedRowLabel(GuiGraphics graphics, int x, int y, int width, Component label) {
         int lineY = y + 3;
         int lastLineY = lineY;
         for (var line : font.split(label, Math.max(40, width - 12))) {
-            graphics.drawString(font, line, x + 12, lineY, 0xFFE0DDD6);
+            graphics.drawString(font, line, x + 12, lineY, 0xFFE7E9ED);
             lastLineY = lineY;
             lineY += font.lineHeight + 1;
         }
@@ -653,30 +691,28 @@ public final class GmfSettingsScreen extends GmfScreen {
 
     private void drawToggle(GuiGraphics graphics, int x, int y, boolean value, int mouseX, int mouseY) {
         boolean hover = contains(x, y, 36, 16, mouseX, mouseY);
-        graphics.fill(x, y, x + 36, y + 16, value ? 0xFF688223 : 0xFF3C3934);
-        outline(graphics, x, y, x + 36, y + 16, hover ? 0xFFE4BB67 : 0xFF75572D);
-        int knobX = value ? x + 21 : x + 3;
-        graphics.fill(knobX, y + 3, knobX + 12, y + 13, value ? 0xFFF4E5BC : 0xFFAAA69E);
+        surface(graphics, x, y, 36, 16, hover ? 0xFFFFD798 : value ? 0xFFE0AC62 : 0xFF535967,
+                value ? 0xFF9E733A : 0xFF383D48);
+        int color = value ? 0xFFFFF0D6 : 0xFFB5BAC5;
+        surface(graphics, x + (value ? 23 : 3), y + 3, 10, 10, color, color);
     }
 
     private void drawValue(GuiGraphics graphics, int x, int y, int width, Component value, int mouseX, int mouseY) {
         drawValueBackground(graphics, x, y, width, mouseX, mouseY);
-        graphics.drawCenteredString(font, trim(value, width - 8), x + width / 2, y + 6, 0xFFE0DDD6);
+        graphics.drawCenteredString(font, trim(value, width - 8), x + width / 2, y + 6, 0xFFE7E9ED);
     }
 
     private void drawValueBackground(GuiGraphics graphics, int x, int y, int width, int mouseX, int mouseY) {
         boolean hover = contains(x, y, width, 20, mouseX, mouseY);
-        graphics.fill(x, y, x + width, y + 20, hover ? 0xFF2A2824 : 0xFF1A1A1A);
-        outline(graphics, x, y, x + width, y + 20, hover ? 0xFFE4BB67 : 0xFF5F472A);
+        surface(graphics, x, y, width, 20, hover ? 0xFFEDB86A : 0xFF3C404B, hover ? 0xFF38332D : 0xFF292C35);
     }
 
     private void drawDropdownValue(GuiGraphics graphics, int x, int y, int width, Component value, boolean open,
             int mouseX, int mouseY) {
         boolean hover = contains(x, y, width, 28, mouseX, mouseY);
-        graphics.fill(x, y, x + width, y + 28, hover || open ? 0xFF302A22 : 0xFF1C1C1C);
-        outline(graphics, x, y, x + width, y + 28, hover || open ? 0xFFE4BB67 : 0xFF5F472A);
+        surface(graphics, x, y, width, 28, hover ? 0xFFEDB86A : 0xFF765B36, 0xFF342C22);
         graphics.drawString(font, trim(value, width - 28), x + 9, y + 10, 0xFFE2DDD5);
-        graphics.drawString(font, Component.literal(open ? "▲" : "▼"), x + width - 18, y + 10, 0xFFE4BB67);
+        graphics.drawString(font, Component.literal(open ? "▲" : "▼"), x + width - 18, y + 10, 0xFFF2C07C);
     }
 
     private int drawWrappedText(GuiGraphics graphics, Component text, int x, int y, int maxWidth, int color) {
@@ -690,15 +726,15 @@ public final class GmfSettingsScreen extends GmfScreen {
 
     private void drawScrollbar(GuiGraphics graphics) {
         if (maxScroll <= 0) return;
-        int top = 78;
+        int top = VIEW_TOP;
         int bottom = contentViewportBottom();
-        int trackX = contentRight - 3;
+        int trackX = contentRight + 3;
         graphics.fill(trackX, top, trackX + 2, bottom, 0xFF3B3023);
         int viewportHeight = bottom - top;
         int contentHeight = viewportHeight + maxScroll;
         int thumbHeight = Math.max(18, viewportHeight * viewportHeight / Math.max(1, contentHeight));
         int thumbY = top + (viewportHeight - thumbHeight) * scrollOffset / Math.max(1, maxScroll);
-        graphics.fill(trackX - 1, thumbY, trackX + 3, thumbY + thumbHeight, 0xFFE4BB67);
+        graphics.fill(trackX - 1, thumbY, trackX + 3, thumbY + thumbHeight, 0xFFF2C07C);
     }
 
     private void drawAction(GuiGraphics graphics, int x, int y, int width, Component label, boolean selected,
@@ -709,9 +745,8 @@ public final class GmfSettingsScreen extends GmfScreen {
     private void drawAction(GuiGraphics graphics, int x, int y, int width, int height, Component label,
             boolean selected, int mouseX, int mouseY) {
         boolean hover = contains(x, y, width, height, mouseX, mouseY);
-        int fill = selected ? 0xFF735329 : hover ? 0xFF302A22 : 0xFF1C1C1C;
-        graphics.fill(x, y, x + width, y + height, fill);
-        outline(graphics, x, y, x + width, y + height, selected || hover ? 0xFFE4BB67 : 0xFF4E3D2B);
+        surface(graphics, x, y, width, height, hover ? 0xFFEDB86A : 0xFF3C404B,
+                hover ? 0xFF38332D : 0xFF292C35);
         graphics.drawCenteredString(font, trim(label, width - 8), x + width / 2, y + (height - 8) / 2,
                 selected ? 0xFFFFE0A2 : 0xFFE2DDD5);
     }
@@ -722,13 +757,23 @@ public final class GmfSettingsScreen extends GmfScreen {
 
     private void addHitArea(int x, int y, int width, int height, Runnable primaryAction, Runnable secondaryAction) {
         int screenY = drawingScrollableContent ? y - scrollOffset : y;
-        if (drawingScrollableContent && (screenY + height <= 78 || screenY >= contentViewportBottom())) return;
+        if (drawingScrollableContent) {
+            int end = Math.min(screenY + height, contentViewportBottom());
+            screenY = Math.max(VIEW_TOP, screenY);
+            height = end - screenY;
+            if (height <= 0) return;
+        }
         hitAreas.add(new HitArea(x, screenY, width, height, primaryAction, secondaryAction));
     }
 
     private void addTooltipArea(int x, int y, int width, int height, Component tooltip) {
         int screenY = drawingScrollableContent ? y - scrollOffset : y;
-        if (drawingScrollableContent && (screenY + height <= 78 || screenY >= contentViewportBottom())) return;
+        if (drawingScrollableContent) {
+            int end = Math.min(screenY + height, contentViewportBottom());
+            screenY = Math.max(VIEW_TOP, screenY);
+            height = end - screenY;
+            if (height <= 0) return;
+        }
         tooltipAreas.add(new TooltipArea(x, screenY, width, height, tooltip));
     }
 
@@ -743,13 +788,6 @@ public final class GmfSettingsScreen extends GmfScreen {
                 return;
             }
         }
-    }
-
-    private void outline(GuiGraphics graphics, int left, int top, int right, int bottom, int color) {
-        graphics.fill(left, top, right, top + 1, color);
-        graphics.fill(left, bottom - 1, right, bottom, color);
-        graphics.fill(left, top, left + 1, bottom, color);
-        graphics.fill(right - 1, top, right, bottom, color);
     }
 
     private Component trim(Component text, int maxWidth) {
@@ -781,14 +819,9 @@ public final class GmfSettingsScreen extends GmfScreen {
         customAndRefresh();
     }
 
-    private void applyPreset(PcProfile preset) {
-        GmfConfig.applyProfile(preset);
-        GmfConfig.save();
-        DistantAnimationController.refreshLoadedKinetics();
-    }
-
     private void reset() {
         GmfConfig.resetAll();
+        rebuildSearchBox();
         FlywheelBackendController.apply(FlywheelBackendMode.DEFAULT);
         DistantAnimationController.refreshLoadedKinetics();
     }
@@ -842,7 +875,8 @@ public final class GmfSettingsScreen extends GmfScreen {
     }
 
     private boolean isOverAnimationSlider(double mouseX, double mouseY) {
-        return animationSliderSetter != null && mouseX >= animationSliderLeft && mouseX < animationSliderRight
+        return animationSliderSetter != null && mouseY >= VIEW_TOP && mouseY < contentViewportBottom()
+                && mouseX >= animationSliderLeft - 5 && mouseX <= animationSliderRight + 5
                 && mouseY >= animationSliderTop && mouseY < animationSliderBottom;
     }
 
@@ -865,7 +899,8 @@ public final class GmfSettingsScreen extends GmfScreen {
     }
 
     private void switchPage(Page newPage) {
-        if (page == newPage) return;
+        if (page == newPage && !individualMechanismsOpen) return;
+        individualMechanismsOpen = false;
         page = newPage;
         scrollOffset = 0;
         maxScroll = 0;
@@ -874,6 +909,12 @@ public final class GmfSettingsScreen extends GmfScreen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (animationDistanceInput != null && animationDistanceInput.isFocused()) {
+            setFocused(null);
+            if (animationDistanceInput.getValue().isBlank()) {
+                setAnimationDistance(GmfConfig.CLIENT.distantAnimationDistance.get().intValue());
+            }
+        }
         if (button == 0 && isOverAnimationSlider(mouseX, mouseY)) {
             draggingAnimationDistance = true;
             animationDistanceChangedDuringDrag = false;
@@ -921,7 +962,7 @@ public final class GmfSettingsScreen extends GmfScreen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (mouseX >= contentLeft && mouseX < contentRight && mouseY >= 78 && mouseY < contentViewportBottom()
+        if (mouseX >= contentLeft && mouseX < contentRight && mouseY >= VIEW_TOP && mouseY < contentViewportBottom()
                 && maxScroll > 0) {
             scrollOffset = Math.clamp(scrollOffset - (int) Math.round(scrollY * 28), 0, maxScroll);
             return true;
@@ -975,16 +1016,18 @@ public final class GmfSettingsScreen extends GmfScreen {
     }
 
     private enum Page {
-        MECHANISMS("gui.create_gmf.nav.mechanisms"),
-        PARTICLES("gui.create_gmf.nav.particles"),
-        FLYWHEEL("gui.create_gmf.nav.flywheel"),
-        SHADERS("gui.create_gmf.nav.shaders"),
-        OTHER("gui.create_gmf.nav.other"),
-        FEEDBACK("gui.create_gmf.nav.feedback");
+        MECHANISMS("gui.create_gmf.nav.mechanisms", "⚙"),
+        PARTICLES("gui.create_gmf.nav.particles", "✦"),
+        FLYWHEEL("gui.create_gmf.nav.flywheel", "◎"),
+        SHADERS("gui.create_gmf.nav.shaders", "☀"),
+        OTHER("gui.create_gmf.nav.other", "≡"),
+        FEEDBACK("gui.create_gmf.nav.feedback", "✉");
 
         private final String key;
+        private final String symbol;
 
-        Page(String key) {
+        Page(String key, String symbol) {
+            this.symbol = symbol;
             this.key = key;
         }
     }

@@ -8,6 +8,7 @@ import dev.creategmf.optimization.animations.ScrollAnimationRegistry;
 import dev.creategmf.config.MechanismAnimationGroup;
 
 import net.createmod.catnip.render.SpriteShiftEntry;
+import net.minecraft.client.multiplayer.ClientLevel;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -19,7 +20,9 @@ public abstract class BeltVisualMixin {
     @Inject(method = "setup", at = @At("HEAD"), require = 0)
     private void createGmf$freezeDistantBelt(ScrollInstance instance, boolean bottom, SpriteShiftEntry spriteShift,
             CallbackInfoReturnable<ScrollInstance> cir) {
-        ScrollAnimationRegistry.prepare(instance,
-                ((BlockEntityVisualAccess) this).createGmf$getWorldPosition(), MechanismAnimationGroup.BELTS);
+        var owner = ((BlockEntityVisualAccess) this).createGmf$getBlockEntity();
+        if (owner.getLevel() instanceof ClientLevel level) {
+            ScrollAnimationRegistry.prepare(instance, level, owner.getBlockPos(), MechanismAnimationGroup.BELTS);
+        }
     }
 }

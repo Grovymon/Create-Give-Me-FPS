@@ -15,6 +15,7 @@ foreach ($kind in @('java', 'resources')) {
     $base = Join-Path $sourceRoot $kind
     foreach ($file in Get-ChildItem -LiteralPath $base -Recurse -File) {
         $relative = $file.FullName.Substring($base.Length + 1)
+        if ($relative -match 'mixin[\\/]aeronautics[\\/]|(SableAnimationPositions|AeronauticsEffects)\.java$') { continue }
         # Flywheel 1.0.5 dispatches simple visuals directly from Storage. The
         # concrete StorageAnimationMixin supplies these hooks without requiring
         # unsupported interface injectors in Forge's Mixin 0.8.5.
@@ -26,6 +27,7 @@ foreach ($kind in @('java', 'resources')) {
         if ($kind -eq 'resources') {
             if ($relative -eq 'create_gmf.mixins.json') {
                 $json = [System.IO.File]::ReadAllText($file.FullName).Replace('JAVA_21', 'JAVA_17')
+                $json = [regex]::Replace($json, '(?m)^\s*"aeronautics\.[^"]+",\r?\n', '')
                 $json = $json.Replace('"plugin":', '"refmap": "create_gmf.refmap.json", "plugin":')
                 $json = $json.Replace('"client.SimpleDynamicVisualMixin",', '"client.StorageAnimationMixin",')
                 $json = $json.Replace('"client.SimpleTickableVisualMixin",', '')
@@ -36,6 +38,19 @@ foreach ($kind in @('java', 'resources')) {
             continue
         }
         $code = [System.IO.File]::ReadAllText($file.FullName)
+        $code = $code.Replace('moveCursorToEnd(false)', 'moveCursorToEnd()')
+        $code = $code.Replace('import dev.creategmf.integration.SableAnimationPositions;', '')
+        $code = $code.Replace('SableAnimationPositions.toWorld(level, Vec3.atCenterOf(belt.getBlockPos()))', 'Vec3.atCenterOf(belt.getBlockPos())')
+        $code = $code.Replace('SableAnimationPositions.toWorld(level, player.position())', 'player.position()')
+        $code = $code.Replace(' || SableAnimationPositions.isInstalled()', '')
+        $code = $code.Replace(' && SableAnimationPositions.mayUseWorldOcclusion(block)', '')
+        $code = $code.Replace('dev.creategmf.integration.SableAnimationPositions.status()', '"not supported"')
+        $code = $code.Replace('net.neoforged.fml.ModList.get().isLoaded("aeronautics")', 'false')
+        if ($file.BaseName -eq 'DistantAnimationController') {
+            $code = $code.Replace('import dev.creategmf.integration.SableAnimationPositions;', '')
+            $code = $code.Replace('SableAnimationPositions.toWorld(Minecraft.getInstance().level, position)', 'position')
+            $code = $code.Replace('SableAnimationPositions.toWorld(Minecraft.getInstance().level, Vec3.atCenterOf(position))', 'Vec3.atCenterOf(position)')
+        }
         $code = $code.Replace('net.neoforged.neoforge.common.ModConfigSpec', 'net.minecraftforge.common.ForgeConfigSpec')
         $code = $code.Replace('ModConfigSpec', 'ForgeConfigSpec')
         $code = $code.Replace('net.neoforged.neoforge.', 'net.minecraftforge.')
@@ -79,6 +94,17 @@ foreach ($kind in @('java', 'resources')) {
             }
         }
         if ($relative.EndsWith('ClientRuntime.java')) {
+            # The legacy loaders share the client tick, not NeoForge level events.
+            $code = $code.Replace('import net.minecraftforge.event.level.LevelEvent;', '')
+            $code = [regex]::Replace($code, '(?s)public static void onWorldUnload\(LevelEvent\.Unload event\).*?(?=private static void clearWorld)', '')
+            $code = $code.Replace('GmfRuntimeStatus.refreshSampling();', @'
+ClientLevel current = Minecraft.getInstance().level;
+        if (animationWorld != current) {
+            if (animationWorld != null) clearWorld(animationWorld);
+            if (current != null) GmfRuntimeStatus.recordCleanup(syncAnimationWorld(current));
+        }
+        GmfRuntimeStatus.refreshSampling();
+'@)
             $code = $code.Replace('import net.minecraftforge.client.event.ClientTickEvent;', 'import net.minecraftforge.event.TickEvent;')
             $code = $code.Replace('import net.minecraftforge.client.event.RenderFrameEvent;', '')
             $code = $code.Replace('onRenderFrame(RenderFrameEvent.Pre event) {', "onRenderFrame(TickEvent.RenderTickEvent event) {`n        if (event.phase != TickEvent.Phase.START) return;")

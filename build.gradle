@@ -133,6 +133,7 @@ tasks.named('test', Test).configure {
 }
 
 jar {
+    archiveFileName = "create_gmf-${mod_version}-mc1.21.1-neoforge.jar"
     manifest {
         attributes([
                 'Specification-Title'   : mod_name,

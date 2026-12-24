@@ -30,6 +30,7 @@ foreach ($root in @("$forge/.generated", 'fabric-1.20.1/src/main')) {
                 continue
             }
             $code = $code.Replace('import net.minecraftforge.fml.ModList;', 'import dev.creategmf.platform.FabricModList;')
+            $code = $code.Replace('net.minecraftforge.fml.ModList.get()', 'dev.creategmf.platform.FabricModList.get()')
             $code = [regex]::Replace($code, '\bModList\b', 'FabricModList')
             $code = $code.Replace('import net.minecraftforge.fml.loading.FMLPaths;', 'import net.fabricmc.loader.api.FabricLoader;')
             $code = $code.Replace('FMLPaths.GAMEDIR.get()', 'FabricLoader.getInstance().getGameDir()')

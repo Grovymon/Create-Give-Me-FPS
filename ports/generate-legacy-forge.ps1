@@ -41,6 +41,7 @@ foreach ($root in @("$Target/.forge-shared",'forge-1.20.1/src/main','legacy/src/
             $code = $code.Replace('Button.builder(', 'dev.creategmf.legacy.GmfButtons.builder(')
             $code = $code.Replace('import net.minecraft.core.registries.BuiltInRegistries;', 'import net.minecraft.core.Registry;')
             $code = $code.Replace('BuiltInRegistries.', 'Registry.')
+            $code = $code.Replace('player.level()', 'player.level').Replace('item.level()', 'item.level')
             $code = $code.Replace('minecraft.getFps()', 'dev.creategmf.mixin.client.LegacyMinecraftAccessor.createGmf$getFps()')
             $code = $code.Replace('net.createmod.catnip.animation.AnimationTickHolder', 'com.simibubi.create.foundation.utility.AnimationTickHolder')
             $code = $code.Replace('net/createmod/catnip/animation/AnimationTickHolder', 'com/simibubi/create/foundation/utility/AnimationTickHolder')
@@ -48,6 +49,10 @@ foreach ($root in @("$Target/.forge-shared",'forge-1.20.1/src/main','legacy/src/
             $code = $code.Replace('import dev.engine_room.flywheel.lib.visualization.VisualizationHelper;', 'import dev.creategmf.legacy.LegacyVisuals;')
             $code = $code.Replace('VisualizationHelper.', 'LegacyVisuals.')
             $code = $code.Replace('ScrollAnimationRegistry.onFrame();', '').Replace('ScrollAnimationRegistry.onClientTick();', '')
+            $code = $code.Replace('ScrollAnimationRegistry.onFrame(bucket);', '').Replace('RotationAnimationRegistry.onFrame(bucket);', 'RotationAnimationRegistry.onFrame();')
+            $code = $code.Replace('import dev.creategmf.optimization.animations.ScrollAnimationRegistry;', '')
+            $code = $code.Replace('errors += cleanup("scroll registry", ScrollAnimationRegistry::clear);', '')
+            $code = $code.Replace('dev.creategmf.optimization.animations.ScrollAnimationRegistry.size()', '0')
             if ($file.BaseName -eq 'BeltRendererMixin') {
                 # Create 0.5 renders the shadow inside renderItems, not renderItem.
                 $code = $code.Replace('method = "renderItem",', 'method = "renderItems",').Replace('require = 0', 'require = 1')

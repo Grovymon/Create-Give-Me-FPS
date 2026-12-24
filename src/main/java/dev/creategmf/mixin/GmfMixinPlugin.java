@@ -3,6 +3,7 @@ package dev.creategmf.mixin;
 import java.util.List;
 import java.util.Set;
 
+import dev.creategmf.diagnostics.GmfRuntimeStatus;
 import net.neoforged.fml.loading.LoadingModList;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
@@ -24,8 +25,11 @@ public final class GmfMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (mixinClassName.startsWith("dev.creategmf.mixin.aeronautics.")) {
+            return isLoaded("aeronautics");
+        }
         if (mixinClassName.startsWith("dev.creategmf.mixin.fast_render.")) {
-            return isLoaded("sodium") && isLoaded("iris");
+            return isLoaded("sodium") && isLoaded("iris") && !isLoaded("createbetterfps");
         }
         if (mixinClassName.endsWith("EntityCullingCullTaskMixin")
                 || mixinClassName.endsWith("EntityCullingPrefetchMixin")) {
@@ -55,5 +59,6 @@ public final class GmfMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
+        GmfRuntimeStatus.applied(mixinClassName);
     }
 }

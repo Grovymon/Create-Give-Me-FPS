@@ -5,6 +5,10 @@ import java.util.EnumMap;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 public final class GmfConfig {
+    public static boolean useAcceleratedRenderer() {
+        return SPEC.isLoaded() && CLIENT.enabled.get() && CLIENT.acceleratedRenderer.get();
+    }
+
     // Accept settings written by 0.1.3.2 without silently downgrading its schema.
     public static final int CURRENT_VERSION = 13;
     public static final ClientValues CLIENT;

@@ -4,6 +4,7 @@ import dev.creategmf.config.DistantAnimationMode;
 import dev.creategmf.config.GmfConfig;
 import dev.creategmf.config.MechanismAnimationGroup;
 import dev.creategmf.diagnostics.GmfRuntimeStatus;
+import dev.creategmf.integration.SableAnimationPositions;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -20,8 +21,8 @@ public final class DistantAnimationController {
         STATIC
     }
 
-    private static long frameIndex;
-    private static long tickIndex;
+    private static volatile long frameIndex;
+    private static volatile long tickIndex;
     /**
      * Rebuild nearby Create visuals after crossing an animation-distance
      * boundary.  64 blocks was too coarse: a player could leave a 32-block
@@ -37,17 +38,41 @@ public final class DistantAnimationController {
 
     public static void nextFrame() {
         frameIndex++;
-        RotationAnimationRegistry.onFrame();
-        ScrollAnimationRegistry.onFrame();
+        if (!enabled() || GmfConfig.CLIENT.distantAnimationMode.get() != DistantAnimationMode.REDUCED
+                || GmfConfig.CLIENT.distantAnimationDistance.get() <= 0) {
+            airshipSampleFrame = false;
+            airshipFrameBucket = Long.MIN_VALUE;
+            return;
+        }
+        long bucket = currentAnimationBucket();
+        airshipSampleFrame = bucket != airshipFrameBucket;
+        airshipFrameBucket = bucket;
+        if (airshipSampleFrame) {
+            RotationAnimationRegistry.onFrame(bucket);
+            ScrollAnimationRegistry.onFrame(bucket);
+        }
     }
 
     public static boolean shouldUpdate(Object visual, Camera camera) {
         GmfRuntimeStatus.markAnimationHook();
-        if (!GmfConfig.CLIENT.enabled.get() || !(visual instanceof BlockEntityVisualAccess access)
-                || !visual.getClass().getName().startsWith("com.simibubi.create.")) {
+        String className = visual.getClass().getName();
+        if (!GmfConfig.CLIENT.enabled.get() || !(visual instanceof BlockEntityVisualAccess access)) {
             return true;
         }
-        MechanismAnimationGroup group = MechanismAnimationGroup.fromClassName(visual.getClass().getName());
+        if (AirshipAnimationScope.contains(access.createGmf$getBlockEntity())) {
+            GmfRuntimeStatus.mark(GmfRuntimeStatus.Hook.AERONAUTICS);
+            BlockPos pos = access.createGmf$getWorldPosition();
+            if (className.contains(".propeller.small.")) {
+                return true; // Its angle hook must deliver the static pose on transitions.
+            }
+            return switch (animationPolicy(pos, MechanismAnimationGroup.AERONAUTICS, camera)) {
+                case FULL -> true;
+                case STATIC -> false;
+                case REDUCED -> airshipSampleFrame;
+            };
+        }
+        if (!className.startsWith("com.simibubi.create.")) return true;
+        MechanismAnimationGroup group = MechanismAnimationGroup.fromClassName(className);
         if (!animationsEnabled(group)) {
             return updateScrollableVisual(visual, false);
         }
@@ -56,7 +81,7 @@ public final class DistantAnimationController {
         if (limit <= 0) {
             return updateScrollableVisual(visual, false);
         }
-        double distanceSquared = camera.getPosition().distanceToSqr(Vec3.atCenterOf(pos));
+        double distanceSquared = blockDistanceSquared(pos, camera);
         if (distanceSquared <= limit * limit) {
             return updateScrollableVisual(visual, true);
         }
@@ -98,8 +123,7 @@ public final class DistantAnimationController {
             return true;
         }
         BlockPos pos = access.createGmf$getWorldPosition();
-        double distanceSquared = minecraft.gameRenderer.getMainCamera().getPosition()
-                .distanceToSqr(Vec3.atCenterOf(pos));
+        double distanceSquared = blockDistanceSquared(pos, minecraft.gameRenderer.getMainCamera());
         if (distanceSquared <= limit * limit) {
             return true;
         }
@@ -114,26 +138,54 @@ public final class DistantAnimationController {
     }
 
     public static AnimationPolicy animationPolicy(BlockPos pos, String ownerClassName, Camera camera) {
-        return animationPolicy(pos == null ? null : Vec3.atCenterOf(pos),
-                MechanismAnimationGroup.fromClassName(ownerClassName), camera);
+        return animationPolicy(pos, MechanismAnimationGroup.fromClassName(ownerClassName), camera);
     }
 
     public static AnimationPolicy animationPolicy(BlockPos pos, MechanismAnimationGroup group, Camera camera) {
-        return animationPolicy(pos == null ? null : Vec3.atCenterOf(pos), group, camera);
+        return animationPolicy(pos == null ? null : Vec3.atCenterOf(pos), group, camera, true);
     }
 
     public static AnimationPolicy animationPolicy(Vec3 position, MechanismAnimationGroup group, Camera camera) {
-        boolean positioned = position != null && camera != null;
-        return AnimationPolicyRules.evaluate(GmfConfig.CLIENT.enabled.get(), animationsEnabled(group),
-                GmfConfig.CLIENT.distantAnimationDistance.get(), positioned,
-                positioned ? camera.getPosition().distanceToSqr(position) : Double.NaN,
-                GmfConfig.CLIENT.distantAnimationMode.get());
+        return animationPolicy(position, group, camera, false);
+    }
+
+    private static AnimationPolicy animationPolicy(Vec3 position, MechanismAnimationGroup group, Camera camera,
+            boolean blockPosition) {
+        if (!GmfConfig.CLIENT.enabled.get()) {
+            return AnimationPolicy.FULL;
+        }
+        if (!animationsEnabled(group) || GmfConfig.CLIENT.distantAnimationDistance.get() <= 0) {
+            return AnimationPolicy.STATIC;
+        }
+        DistantAnimationMode mode = GmfConfig.CLIENT.distantAnimationMode.get();
+        if (mode == DistantAnimationMode.FULL) {
+            return AnimationPolicy.FULL;
+        }
+        if (position == null || camera == null) {
+            return mode == DistantAnimationMode.REDUCED ? AnimationPolicy.REDUCED : AnimationPolicy.STATIC;
+        }
+        double limit = GmfConfig.CLIENT.distantAnimationDistance.get();
+        Vec3 worldPosition = blockPosition
+                ? SableAnimationPositions.toWorld(Minecraft.getInstance().level, position) : position;
+        return distancePolicy(camera.getPosition(), worldPosition, limit, mode);
+    }
+
+    static AnimationPolicy distancePolicy(Vec3 camera, Vec3 worldPosition, double limit, DistantAnimationMode mode) {
+        return AnimationPolicyRules.evaluate(true, true, limit, true, camera.distanceToSqr(worldPosition), mode);
+    }
+
+    private static double blockDistanceSquared(BlockPos position, Camera camera) {
+        return camera.getPosition().distanceToSqr(
+                SableAnimationPositions.toWorld(Minecraft.getInstance().level, Vec3.atCenterOf(position)));
     }
 
     public static long currentAnimationBucket() {
         long intervalNanos = 1_000_000_000L / Math.max(1, GmfConfig.CLIENT.reducedAnimationFps.get());
         return Math.floorDiv(System.nanoTime(), intervalNanos);
     }
+
+    private static long airshipFrameBucket = Long.MIN_VALUE;
+    private static volatile boolean airshipSampleFrame;
 
     public static boolean shouldUpdateReducedTick(int visualId) {
         int interval = Math.max(1, (int) Math.ceil(20.0 / Math.max(1, GmfConfig.CLIENT.reducedAnimationFps.get())));
@@ -145,18 +197,29 @@ public final class DistantAnimationController {
         RotationAnimationRegistry.onClientTick();
         ScrollAnimationRegistry.onClientTick();
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null || GmfConfig.CLIENT.distantAnimationMode.get() == DistantAnimationMode.FULL) {
+        if (!enabled() || minecraft.player == null
+                || GmfConfig.CLIENT.distantAnimationMode.get() == DistantAnimationMode.FULL) {
             lastRefreshPosition = null;
             return;
         }
         Vec3 current = minecraft.player.position();
         if (lastRefreshPosition == null) {
             lastRefreshPosition = current;
-            refreshLoadedKinetics();
+            refreshAnimationBoundary();
         } else if (current.distanceToSqr(lastRefreshPosition) >= VISUAL_REFRESH_MOVEMENT_SQUARED) {
             lastRefreshPosition = current;
             refreshAnimationBoundary();
         }
+    }
+
+    public static boolean enabled() {
+        return GmfConfig.SPEC.isLoaded() && GmfConfig.CLIENT.enabled.get();
+    }
+
+    public static void clearWorld() {
+        lastRefreshPosition = null;
+        airshipFrameBucket = Long.MIN_VALUE;
+        airshipSampleFrame = false;
     }
 
     public static void refreshLoadedKinetics() {
@@ -200,7 +263,7 @@ public final class DistantAnimationController {
     public static float sampledRenderTime(float original, BlockPos position, MechanismAnimationGroup group) {
         Minecraft minecraft = Minecraft.getInstance();
         Camera camera = minecraft.gameRenderer == null ? null : minecraft.gameRenderer.getMainCamera();
-        AnimationPolicy policy = animationPolicy(position == null ? null : Vec3.atCenterOf(position), group, camera);
+        AnimationPolicy policy = animationPolicy(position, group, camera);
         if (policy == AnimationPolicy.FULL) {
             return original;
         }

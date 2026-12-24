@@ -7,6 +7,16 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 public abstract class GmfScreen extends Screen {
+    protected static void surface(GmfGraphics g, int x, int y, int w, int h, int border, int fill) {
+        rounded(g, x, y, w, h, border);
+        if (fill != border) rounded(g, x + 1, y + 1, w - 2, h - 2, fill);
+    }
+
+    private static void rounded(GmfGraphics g, int x, int y, int w, int h, int color) {
+        g.fill(x + 3, y, x + w - 3, y + h, color);
+        g.fill(x + 1, y + 1, x + w - 1, y + h - 1, color);
+        g.fill(x, y + 3, x + w, y + h - 3, color);
+    }
     protected static final int PANEL_COLOR = 0xE0181D24;
     protected static final int ACCENT_COLOR = 0xFFE4BB67;
     protected final Screen parent;

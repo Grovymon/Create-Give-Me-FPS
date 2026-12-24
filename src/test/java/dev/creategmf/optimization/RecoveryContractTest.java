@@ -75,6 +75,29 @@ class RecoveryContractTest {
         assertTrue(source("mixin/GmfMixinPlugin.java").contains("EntityCullingPrefetchMixin"));
     }
 
+    @Test void flywheelOcclusionChecksQueuedAddWithoutCancellingBulkRecreation() throws Exception {
+        Set<String> methods = new java.util.HashSet<>();
+        try (var input = getClass().getClassLoader().getResourceAsStream(
+                "dev/engine_room/flywheel/impl/visualization/storage/Storage.class")) {
+            assertNotNull(input);
+            new ClassReader(input).accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override public MethodVisitor visitMethod(int access, String name, String desc, String signature,
+                        String[] exceptions) {
+                    methods.add(name + desc);
+                    return null;
+                }
+            }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        }
+        assertTrue(methods.contains("add(Ldev/engine_room/flywheel/api/visualization/VisualizationContext;"
+                + "Ljava/lang/Object;F)V"));
+        String hook = source("mixin/client/VisualStorageOcclusionMixin.java");
+        assertTrue(hook.contains("@Inject(method = \"add\""));
+        assertFalse(hook.contains("@Inject(method = \"createRaw\""));
+        String mixinConfig = Files.readString(Path.of("src/main/resources/create_gmf.mixins.json"));
+        assertTrue(mixinConfig.contains("\"client.VisualStorageOcclusionMixin\""));
+        assertFalse(mixinConfig.contains("\"client.BlockEntityStorageOcclusionMixin\""));
+    }
+
     @Test void particleAndFluidPoliciesHaveNotBeenNarrowedToCreateIdsOnly() throws Exception {
         String particles = source("optimization/particles/CreateParticleOptimizer.java");
         assertTrue(particles.contains("HEAVY_VANILLA_FLUID_PARTICLES"));

@@ -11,7 +11,7 @@ public final class FrameTimeCollector {
     private final LongRingBuffer sampleTimes = new LongRingBuffer(4096);
     private long previousFrameNanos;
 
-    private FrameTimeCollector() {
+    FrameTimeCollector() {
     }
 
     public long recordFrame(long nowNanos) {
@@ -29,10 +29,19 @@ public final class FrameTimeCollector {
         return 0;
     }
 
+    // At 60 FPS the two-second HUD window never reaches the 300 frames needed for 1% low.
+    public FrameStatistics menuSnapshot() {
+        return snapshot(15_000_000_000L);
+    }
+
     public FrameStatistics snapshot() {
+        return snapshot(LIVE_WINDOW_NANOS);
+    }
+
+    private FrameStatistics snapshot(long windowNanos) {
         long[] durations = samples.snapshot();
         long[] times = sampleTimes.snapshot();
-        long cutoff = System.nanoTime() - LIVE_WINDOW_NANOS;
+        long cutoff = System.nanoTime() - windowNanos;
         int first = 0;
         while (first < times.length && times[first] < cutoff) {
             first++;

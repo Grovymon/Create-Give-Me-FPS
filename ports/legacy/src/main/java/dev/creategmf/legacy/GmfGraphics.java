@@ -12,6 +12,15 @@ import net.minecraft.util.FormattedCharSequence;
 
 /** Real PoseStack drawing adapter for Minecraft 1.18.2/1.19.2 (pre-GuiGraphics). */
 public final class GmfGraphics {
+    public void fillGradient(int x, int y, int right, int bottom, int topColor, int bottomColor) {
+        fill(x, y, right, bottom, bottomColor);
+    }
+    public int drawString(Font font, Component text, int x, int y, int color, boolean shadow) {
+        return shadow ? font.drawShadow(pose, text, x, y, color) : font.draw(pose, text, x, y, color);
+    }
+    public int drawString(Font font, String text, int x, int y, int color, boolean shadow) {
+        return shadow ? font.drawShadow(pose, text, x, y, color) : font.draw(pose, text, x, y, color);
+    }
     private final PoseStack pose;
     public GmfGraphics(PoseStack pose) { this.pose = pose; }
     public PoseStack pose() { return pose; }

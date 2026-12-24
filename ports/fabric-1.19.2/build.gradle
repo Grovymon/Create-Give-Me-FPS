@@ -4,9 +4,9 @@ buildscript {
 }
 apply plugin: 'net.fabricmc.fabric-loom-remap'
 apply from: '../production-selectors.gradle'
-version = '0.1.3.3'
+version = '0.1.5'
 group = 'dev.creategmf'
-base.archivesName = 'create_gmf-0.1.3.3-mc1.19.2-fabric-quilt'
+base.archivesName = 'create_gmf-0.1.5-mc1.19.2-fabric-quilt'
 tasks.withType(Jar).configureEach { archiveVersion = '' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 tasks.withType(JavaCompile).configureEach { options.release = 17; options.encoding = 'UTF-8'; options.compilerArgs.addAll(['-Xmaxerrs','200']) }
@@ -42,7 +42,7 @@ dependencies {
 }
 sourceSets.main.java.srcDir('.generated/java')
 sourceSets.main.resources.srcDir('.generated/resources')
-sourceSets.test.java { srcDir('../../src/test/java'); srcDir('../tests/java'); exclude '**/RecoveryContractTest.java' }
+sourceSets.test.java { srcDir('../../src/test/java'); srcDir('../tests/java'); exclude '**/RecoveryContractTest.java', '**/DistantAnimationControllerTest.java' }
 tasks.named('test', Test).configure { useJUnitPlatform() }
 loom { mixin { useLegacyMixinAp = true; defaultRefmapName = 'create_gmf.refmap.json' } }
 tasks.register('generatePortSources', Exec) {
@@ -58,4 +58,4 @@ jar {
     from('../../THIRD_PARTY_NOTICES.md') { into 'META-INF' }
     from('../../THIRD_PARTY_LICENSES') { into 'META-INF/third_party' }
 }
-tasks.named('remapJar').configure { archiveFileName = 'create_gmf-0.1.3.3-mc1.19.2-fabric-quilt.jar' }
+tasks.named('remapJar').configure { archiveFileName = 'create_gmf-0.1.5-mc1.19.2-fabric-quilt.jar' }

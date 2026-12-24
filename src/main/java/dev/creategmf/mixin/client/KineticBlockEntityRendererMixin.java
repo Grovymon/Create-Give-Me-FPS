@@ -6,6 +6,7 @@ import com.simibubi.create.content.kinetics.base.KineticBlockEntityRenderer;
 
 import dev.creategmf.config.GmfConfig;
 import dev.creategmf.optimization.animations.DistantAnimationController;
+import dev.creategmf.optimization.animations.AirshipAnimationScope;
 import dev.creategmf.optimization.animations.DistantAnimationController.AnimationPolicy;
 
 import net.createmod.catnip.animation.AnimationTickHolder;
@@ -22,7 +23,7 @@ public abstract class KineticBlockEntityRendererMixin {
     private static float createGmf$sampleFallbackRotation(float original, KineticBlockEntity blockEntity,
             BlockPos position, Axis axis) {
         AnimationPolicy policy = DistantAnimationController.animationPolicy(position,
-                blockEntity.getClass().getName(), Minecraft.getInstance().gameRenderer.getMainCamera());
+                AirshipAnimationScope.group(blockEntity), Minecraft.getInstance().gameRenderer.getMainCamera());
         if (policy == AnimationPolicy.FULL) {
             return original;
         }

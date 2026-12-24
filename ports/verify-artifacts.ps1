@@ -1,4 +1,4 @@
-param([string]$OutputDirectory = (Join-Path $PSScriptRoot '../../releases/0.1.3.3/multiversion'))
+param([string]$OutputDirectory = (Join-Path $PSScriptRoot '../../releases/0.1.5/multiversion'))
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $matrix = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'minecraft-versions.json') -Raw | ConvertFrom-Json
@@ -6,9 +6,10 @@ $matrix = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'minecraft-versions.
 $report = @()
 foreach ($target in $matrix.targets) {
     $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $target.project))
-    $name = if ($target.id -eq 'neoforge-1.21.1') { 'create_gmf-0.1.3.3.jar' }
-        elseif ($target.id -eq 'forge-1.20.1') { 'create_gmf-0.1.3.3-mc1.20.1-forge-neoforge.jar' }
-        else { "create_gmf-0.1.3.3-mc$($target.minecraft)-$(if ($target.id.StartsWith('fabric-')) {'fabric-quilt'} else {'forge'}).jar" }
+    $base = "create_gmf-$($matrix.modVersion)"
+    $name = if ($target.id -eq 'neoforge-1.21.1') { "$base-mc1.21.1-neoforge.jar" }
+        elseif ($target.id -eq 'forge-1.20.1') { "$base-mc1.20.1-forge-neoforge.jar" }
+        else { "$base-mc$($target.minecraft)-$(if ($target.id.StartsWith('fabric-')) {'fabric-quilt'} else {'forge'}).jar" }
     $path = Join-Path $project "build/libs/$name"
     if (!(Test-Path -LiteralPath $path)) { throw "Missing production artifact: $path" }
     $zip = [IO.Compression.ZipFile]::OpenRead($path)
@@ -37,7 +38,29 @@ foreach ($target in $matrix.targets) {
             elseif ($target.id.StartsWith('neoforge-')) { 'META-INF/neoforge.mods.toml' } else { 'META-INF/mods.toml' }
         $reader = [IO.StreamReader]::new($zip.GetEntry($metadata).Open())
         try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
-        if (!$text.Contains('0.1.3.3') -or !$text.Contains($target.minecraft) -or !$text.Contains('entityculling')) { throw "$name wrong metadata" }
+        $declaredVersion = if ($metadata -eq 'fabric.mod.json') {
+            ($text | ConvertFrom-Json).version
+        } else {
+            [regex]::Match($text, '(?m)^\s*version\s*=\s*"([^"]+)"').Groups[1].Value
+        }
+        if ($declaredVersion -cne $matrix.modVersion -or $text.Contains('${') -or
+                !$text.Contains($target.minecraft) -or !$text.Contains('entityculling')) {
+            throw "$name wrong metadata"
+        }
+        $hasAeronauticsHooks = [bool]($zip.Entries.FullName -match '^dev/creategmf/mixin/aeronautics/|/SableAnimationPositions\.class$')
+        if ($hasAeronauticsHooks -ne ($target.id -eq 'neoforge-1.21.1')) { throw "$name has incorrect Aeronautics hook scope" }
+        $reader = [IO.StreamReader]::new($zip.GetEntry('create_gmf.mixins.json').Open())
+        try { $mixinConfig = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+        foreach ($mixin in $mixinConfig.client) {
+            $classPath = ($mixinConfig.package + '.' + $mixin).Replace('.', '/') + '.class'
+            if (!$zip.GetEntry($classPath)) { throw "$name missing mixin $mixin" }
+        }
+        if ($target.id -eq 'neoforge-1.21.1') {
+            foreach ($hook in @('integration/SableAnimationPositions', 'mixin/aeronautics/SmallPropellerVisualMixin',
+                    'mixin/aeronautics/SimplePropellerRendererMixin', 'mixin/aeronautics/PropellerParticlesMixin')) {
+                if (!$zip.GetEntry("dev/creategmf/$hook.class")) { throw "$name missing $hook" }
+            }
+        }
         if ($target.id -ne 'neoforge-1.21.1' -and !$zip.GetEntry('create_gmf.refmap.json')) { throw "$name missing production refmap" }
         if ($target.id.StartsWith('forge-') -and !$zip.GetEntry('META-INF/jarjar/mixinextras-forge-0.4.1.jar')) { throw "$name missing embedded MixinExtras" }
         if ($target.id.StartsWith('fabric-') -and !($zip.Entries.FullName -match 'META-INF/jars/mixinextras-fabric-0.4.1.jar')) { throw "$name missing embedded MixinExtras" }

@@ -2,9 +2,11 @@ package dev.creategmf.optimization.occlusion;
 
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.LongAdder;
 
 import dev.creategmf.config.GmfConfig;
 import dev.creategmf.integration.ModCompatibilityDetector;
+import dev.creategmf.integration.SableAnimationPositions;
 import dev.engine_room.flywheel.api.visualization.VisualManager;
 import dev.engine_room.flywheel.api.visualization.VisualizationManager;
 import dev.engine_room.flywheel.lib.visualization.VisualizationHelper;
@@ -26,13 +28,15 @@ import net.minecraft.world.level.block.entity.BlockEntity;
  */
 public final class CreateOcclusionController {
     private static final Map<BlockEntity, Boolean> TRACKED_CULLED = new IdentityHashMap<>();
+    private static final VisualInbox<Level, BlockEntity> INBOX = new VisualInbox<>();
     private static ClientLevel activeLevel;
-    private static int visible;
-    private static int occluded;
     private static long visualRemovals;
     private static long visualRestores;
     private static long stateChanges;
-    private static long creationSkips;
+    private static final LongAdder creationSkips = new LongAdder();
+    private static boolean wasActive;
+    private static boolean hadManager;
+    private static int reconciliationTicks;
 
     private CreateOcclusionController() {
     }
@@ -47,11 +51,13 @@ public final class CreateOcclusionController {
     }
 
     public static boolean shouldRejectVisualCreation(BlockEntity blockEntity) {
-        if (!isActive() || !isCreateBlockEntity(blockEntity) || !EntityCullingBridge.isCulled(blockEntity)) {
+        if (!isLiveClient(blockEntity) || !isCreateBlockEntity(blockEntity)
+                || !isActive() || SableAnimationPositions.isInstalled()
+                || !EntityCullingBridge.isCulled(blockEntity)) {
             return false;
         }
-        track(blockEntity, true);
-        creationSkips++;
+        if (!INBOX.offer(blockEntity.getLevel(), blockEntity, true)) return false;
+        creationSkips.increment();
         return true;
     }
 
@@ -65,112 +71,113 @@ public final class CreateOcclusionController {
      * visibility test; it never renders a second copy of the mechanism.</p>
      */
     public static boolean shouldExposeToEntityCulling(BlockEntity blockEntity) {
-        return isActive() && isCreateBlockEntity(blockEntity);
+        return isActive() && isLiveClient(blockEntity) && isCreateBlockEntity(blockEntity);
     }
 
     /** Called only by Entity Culling's own state transition hook. */
-    public static void onCullChanged(BlockEntity blockEntity, boolean nowCulled) {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (!minecraft.isSameThread()) {
-            minecraft.execute(() -> {
-                if (blockEntity.getLevel() == minecraft.level && !blockEntity.isRemoved()) {
-                    onCullChanged(blockEntity, nowCulled);
-                }
-            });
-            return;
-        }
-        if (!isActive() || !isCreateBlockEntity(blockEntity)) return;
-        Boolean previous = TRACKED_CULLED.get(blockEntity);
-        boolean changed = track(blockEntity, nowCulled);
-        if (!changed) return;
-        // The first visible observation only establishes state. Queueing an add
-        // for every currently loaded mechanism would duplicate Flywheel work.
-        if (previous == null && !nowCulled) return;
-        VisualManager<BlockEntity> visuals = visualManager(blockEntity.getLevel());
-        if (visuals == null) return;
-        if (nowCulled) {
-            visuals.queueRemove(blockEntity);
-            visualRemovals++;
-        } else {
-            visuals.queueAdd(blockEntity);
-            visualRestores++;
+    public static void onCullChanged(BlockEntity blockEntity) {
+        if (isLiveClient(blockEntity) && isCreateBlockEntity(blockEntity) && isActive()) {
+            INBOX.offer(blockEntity.getLevel(), blockEntity, false);
         }
     }
 
     public static void forget(BlockEntity blockEntity) {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (!minecraft.isSameThread()) {
-            minecraft.execute(() -> forget(blockEntity));
-            return;
+        if (blockEntity.getLevel() instanceof ClientLevel level
+                && blockEntity.getClass().getName().startsWith("com.simibubi.create.")) {
+            INBOX.offer(level, blockEntity, false);
         }
-        Boolean previous = TRACKED_CULLED.remove(blockEntity);
-        if (previous == null) return;
-        if (previous) occluded = Math.max(0, occluded - 1);
-        else visible = Math.max(0, visible - 1);
-    }
-
-    /** Restores any hidden visuals before backend replacement or disabling. */
-    public static void clearForRendererChange() {
-        restoreTrackedVisuals();
     }
 
     public static void onConfigurationChanged() {
-        if (!isActive()) {
-            restoreTrackedVisuals();
-        } else {
-            refreshLoadedCreateBlockEntities();
-        }
+        onClientTick();
     }
 
     public static void onClientTick() {
-        ClientLevel current = Minecraft.getInstance().level;
-        if (current == activeLevel) return;
-        // A previous level's manager may already be gone at this point. Do not
-        // issue queue calls into it; merely discard references on world change.
-        TRACKED_CULLED.clear();
-        visible = 0;
-        occluded = 0;
-        activeLevel = current;
+        Minecraft minecraft = Minecraft.getInstance();
+        if (!minecraft.isSameThread()) return;
+        ClientLevel current = minecraft.level;
+        if (current != activeLevel) changeWorld(current);
+        boolean active = current != null && isActive();
+        VisualManager<BlockEntity> visuals = active || !TRACKED_CULLED.isEmpty() ? visualManager(current) : null;
+        if (visuals != null && !hadManager) {
+            // A rejected creation must be reconsidered even when its cull state
+            // didn't send another callback while the manager was unavailable.
+            for (BlockEntity block : TRACKED_CULLED.keySet()) INBOX.offer(current, block, false);
+        }
+        if (active && visuals != null && (!wasActive || !hadManager)) refreshLoadedCreateBlockEntities();
+        wasActive = active && visuals != null && minecraft.player != null;
+        hadManager = visuals != null;
+        if (active && visuals != null && !TRACKED_CULLED.isEmpty() && ++reconciliationTicks >= 20) {
+            reconciliationTicks = 0;
+            // A provider can disable culling or mark an object force-visible
+            // without calling setCulled on that object. Revisit only hidden ones.
+            for (BlockEntity block : TRACKED_CULLED.keySet()) {
+                if (!EntityCullingBridge.isCulled(block)) INBOX.offer(current, block, false);
+            }
+        }
+        for (var event : INBOX.drain().entrySet()) {
+            BlockEntity block = event.getKey();
+            if (!isInstalled(current, block)) {
+                TRACKED_CULLED.remove(block);
+                continue;
+            }
+            if (event.getValue()) TRACKED_CULLED.putIfAbsent(block, false);
+            if (visuals == null && !TRACKED_CULLED.containsKey(block)) continue;
+            if (active && EntityCullingBridge.isCulled(block) && SableAnimationPositions.mayUseWorldOcclusion(block)) {
+                if (visuals != null && !Boolean.TRUE.equals(TRACKED_CULLED.put(block, true))) {
+                    visuals.queueRemove(block);
+                    visualRemovals++;
+                    stateChanges++;
+                }
+            } else if (visuals != null && TRACKED_CULLED.remove(block) != null) {
+                visuals.queueAdd(block);
+                visualRestores++;
+                stateChanges++;
+            }
+        }
+        if (!active && visuals != null) {
+            for (BlockEntity block : TRACKED_CULLED.keySet()) {
+                if (isInstalled(current, block)) {
+                    visuals.queueAdd(block);
+                    visualRestores++;
+                }
+            }
+            TRACKED_CULLED.clear();
+        }
     }
 
     public static Snapshot snapshot() {
-        String provider = ModCompatibilityDetector.hasNowheel() ? "nowheel"
-                : EntityCullingBridge.isAvailable() ? "entityculling" : "none";
-        return new Snapshot(isActive(), EntityCullingBridge.isAvailable(), ModCompatibilityDetector.hasNowheel(), provider,
-                TRACKED_CULLED.size(), visible, occluded, visualRemovals, visualRestores, stateChanges, creationSkips);
+        // Developer reports are snapshotted from the client thread before I/O.
+        boolean available = EntityCullingBridge.isAvailable();
+        boolean nowheel = ModCompatibilityDetector.hasNowheel();
+        return new Snapshot(activeLevel != null && isActive(), available, nowheel,
+                nowheel ? "nowheel" : available ? "entityculling" : "none",
+                TRACKED_CULLED.size(), visualRemovals, visualRestores, stateChanges, creationSkips.sum(), INBOX.size());
     }
 
-    private static boolean track(BlockEntity blockEntity, boolean nowCulled) {
-        Boolean old = TRACKED_CULLED.put(blockEntity, nowCulled);
-        if (old == null) {
-            if (nowCulled) occluded++;
-            else visible++;
-            return true;
-        }
-        if (old == nowCulled) return false;
-        if (nowCulled) {
-            visible = Math.max(0, visible - 1);
-            occluded++;
-        } else {
-            occluded = Math.max(0, occluded - 1);
-            visible++;
-        }
-        stateChanges++;
-        return true;
+    public static void onWorldUnload(ClientLevel level) {
+        if (level == activeLevel) changeWorld(null);
     }
 
-    private static void restoreTrackedVisuals() {
-        for (Map.Entry<BlockEntity, Boolean> entry : TRACKED_CULLED.entrySet()) {
-            if (!entry.getValue()) continue;
-            VisualManager<BlockEntity> visuals = visualManager(entry.getKey().getLevel());
-            if (visuals != null) {
-                visuals.queueAdd(entry.getKey());
-                visualRestores++;
-            }
-        }
+    private static void changeWorld(ClientLevel next) {
+        INBOX.changeWorld(next);
         TRACKED_CULLED.clear();
-        visible = 0;
-        occluded = 0;
+        activeLevel = next;
+        wasActive = false;
+        hadManager = false;
+        reconciliationTicks = 0;
+    }
+
+    private static boolean isInstalled(ClientLevel current, BlockEntity block) {
+        if (current == null || !isLiveClient(block) || block.getLevel() != current) return false;
+        var pos = block.getBlockPos();
+        int x = pos.getX() >> 4;
+        int z = pos.getZ() >> 4;
+        return current.hasChunk(x, z) && current.getChunk(x, z).getBlockEntities().get(pos) == block;
+    }
+
+    private static boolean isLiveClient(BlockEntity block) {
+        return block != null && block.getLevel() instanceof ClientLevel && !block.isRemoved();
     }
 
     private static void refreshLoadedCreateBlockEntities() {
@@ -185,7 +192,7 @@ public final class CreateOcclusionController {
                 if (!level.hasChunk(x, z)) continue;
                 for (BlockEntity blockEntity : level.getChunk(x, z).getBlockEntities().values()) {
                     if (!isCreateBlockEntity(blockEntity)) continue;
-                    onCullChanged(blockEntity, EntityCullingBridge.isCulled(blockEntity));
+                    if (EntityCullingBridge.isCulled(blockEntity)) onCullChanged(blockEntity);
                 }
             }
         }
@@ -204,7 +211,7 @@ public final class CreateOcclusionController {
     }
 
     public record Snapshot(boolean active, boolean entityCullingAvailable, boolean nowheelDetected, String provider,
-            int tracked, int visible, int occluded, long visualRemovals, long visualRestores, long stateChanges,
-            long creationSkips) {
+            int tracked, long visualRemovals, long visualRestores, long stateChanges,
+            long creationSkips, int pending) {
     }
 }

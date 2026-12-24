@@ -45,6 +45,10 @@ public final class CreateParticleOptimizer {
             return true;
         }
         boolean createParticle = "create".equals(id.getNamespace());
+        if ("aeronautics".equals(id.getNamespace()) && GmfConfig.CLIENT.createParticleMode.get() == CreateParticleMode.OFF) {
+            suppressed++;
+            return false;
+        }
         boolean fluidEffect = "minecraft".equals(id.getNamespace())
                 && HEAVY_VANILLA_FLUID_PARTICLES.contains(id.getPath());
         Category category = category(id.getPath());

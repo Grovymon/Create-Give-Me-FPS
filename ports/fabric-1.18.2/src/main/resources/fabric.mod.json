@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "create_gmf",
-  "version": "0.1.3.3",
+  "version": "0.1.5",
   "name": "Create: Give Me FPS",
   "description": "Visual optimisation for Create 0.5.1 / Flywheel 0.6. Legacy port; no accelerated buffer renderer.",
   "authors": ["Grovymon"],
