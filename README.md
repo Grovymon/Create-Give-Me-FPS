@@ -28,12 +28,6 @@
 
 ![Without GMF: 143 FPS · GMF 0.1.5 (Potato): 161 FPS](docs/alpha-industries/comparison.gif)
 
-[Without GMF](docs/alpha-industries/before.png) · [GMF 0.1.5](docs/alpha-industries/after.png)
-
-Minecraft 1.21.1 · NeoForge · Create All The Creativity · 854 × 480 · 12 chunks · VSync off
-
-Same viewpoint in two copies of the world. We measured each 20-second average after 30 seconds of warm-up, before capture. First run (PNG): 122 vs 162 FPS. Second run (30 fps GIF): 143 vs 161 FPS. Potato reduces animations and effects. Results vary with the scene, settings and hardware.
-
 ## Contents
 
 1. [About](#1-about)

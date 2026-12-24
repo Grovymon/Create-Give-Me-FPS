@@ -28,12 +28,6 @@
 
 ![Без GMF: 143 FPS · GMF 0.1.5 («Картошка»): 161 FPS](docs/alpha-industries/comparison.gif)
 
-[Без GMF](docs/alpha-industries/before.png) · [GMF 0.1.5](docs/alpha-industries/after.png)
-
-Minecraft 1.21.1 · NeoForge · Create All The Creativity · 854 × 480 · 12 чанков · VSync выключен
-
-Один ракурс в двух копиях мира, по 30 секунд прогрева и 20 секунд замера перед записью. Первый прогон (PNG): 122 и 162 FPS. Второй (GIF, 30 кадров/с): 143 и 161 FPS. Профиль «Картошка» ограничивает анимации и эффекты. Результат зависит от сцены, настроек и компьютера.
-
 ## Оглавление
 
 1. [О моде](#1-о-моде)
